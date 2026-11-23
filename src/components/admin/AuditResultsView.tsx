@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, AlertCircle, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeft, ChevronsRight, FileText, Loader2, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, AlertCircle, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeft, ChevronsRight, Download, FileText, Loader2, RefreshCw, Search } from 'lucide-react';
 import { AuditItem, AuditCategory, Department } from '../../types';
 import { AUDIT_PASS_THRESHOLD, AuditResult } from '../../lib/auditResults';
 
@@ -33,6 +33,8 @@ export interface AuditResultsViewProps {
     progressDataError: string | null;
     fetchProgressSubmissions: (forceFull?: boolean) => Promise<void> | void;
     handleDownloadCertificate: (result: AuditResult) => Promise<void> | void;
+    handleExportAuditResults: (departmentNames: string[]) => Promise<void> | void;
+    isExportingAuditResults: boolean;
     onBackToReport: () => void;
 }
 
@@ -42,8 +44,11 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
         selectedAuditResultId, setSelectedAuditResultId, auditResultsSearch, setAuditResultsSearch,
         collapsedAuditDepartments, setCollapsedAuditDepartments,
         progressDataLoaded, progressDataLoading, progressDataError, fetchProgressSubmissions,
-        handleDownloadCertificate, onBackToReport
+        handleDownloadCertificate, handleExportAuditResults, isExportingAuditResults, onBackToReport
     } = props;
+    const EXPORT_DEPARTMENTS = ['Branding & Marketing', 'Digital Marketing', 'Online Reputation', 'CRM & Loyalty'];
+    const [isExportDialogOpen, setIsExportDialogOpen] = React.useState(false);
+    const [exportDepartments, setExportDepartments] = React.useState<string[]>(EXPORT_DEPARTMENTS);
 
     const [sortField, setSortField] = React.useState<AuditSortField>('name');
     const [sortDirection, setSortDirection] = React.useState<AuditSortDirection>('asc');
@@ -326,7 +331,59 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                     >
                                         <ArrowLeft size={12} /> Back to Audit Report & Inspection
                                     </button>
-                                    <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Audit Results</h2>
+                                    <div className="flex flex-wrap items-start justify-between gap-3">
+                                        <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Audit Results</h2>
+                                        <button
+                                            type="button"
+                                            onClick={() => { setIsExportDialogOpen(true); }}
+                                            disabled={isExportingAuditResults || progressDataLoading}
+                                            title="Download the results and audit records of the departments you choose, one tab per department"
+                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100/70 px-3.5 py-1.5 rounded-full border border-emerald-100 active:scale-95 transition-colors disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                                        >
+                                            <Download size={12} /> {isExportingAuditResults ? 'Exporting…' : 'Export to Excel'}
+                                        </button>
+                                        {isExportDialogOpen && (
+                                            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" role="dialog" aria-modal="true" aria-labelledby="export-dialog-title">
+                                                <div className="bg-white rounded-[20px] shadow-xl p-6 max-w-sm w-full">
+                                                    <h3 id="export-dialog-title" className="text-lg font-bold text-slate-900">Export to Excel</h3>
+                                                    <p className="text-xs text-slate-500 mt-1 mb-4">Choose the departments to include. Each one becomes a tab in the file.</p>
+                                                    <div className="space-y-2">
+                                                        {EXPORT_DEPARTMENTS.map(name => (
+                                                            <label key={name} className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={exportDepartments.includes(name)}
+                                                                    onChange={() => setExportDepartments(prev => prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name])}
+                                                                    className="w-4 h-4 accent-emerald-600"
+                                                                />
+                                                                <span className="text-sm font-bold text-slate-700">{name}</span>
+                                                            </label>
+                                                        ))}
+                                                    </div>
+                                                    <div className="flex justify-end gap-2 mt-6">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setIsExportDialogOpen(false)}
+                                                            className="text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-4 py-2 rounded-full"
+                                                        >
+                                                            Cancel
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={exportDepartments.length === 0 || isExportingAuditResults}
+                                                            onClick={async () => {
+                                                                await handleExportAuditResults(exportDepartments);
+                                                                setIsExportDialogOpen(false);
+                                                            }}
+                                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-full disabled:opacity-50 disabled:cursor-not-allowed"
+                                                        >
+                                                            <Download size={12} /> {isExportingAuditResults ? 'Exporting…' : 'Export'}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
                                     <p className="text-xs text-slate-500 mt-1">
                                         A hotel passes at {AUDIT_PASS_THRESHOLD}% or more across its audited items. Click a hotel to see the percentage for each category.
                                         {progressDataLoading && (

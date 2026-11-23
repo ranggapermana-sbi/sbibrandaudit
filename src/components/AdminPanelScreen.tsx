@@ -4,6 +4,7 @@ import { supabase, HOTELS_URL, HOTELS_KEY } from '../lib/supabase';
 import { apiCache } from '../lib/cache';
 import { isExcludedHotel, withoutExcludedHotels } from '../lib/hotelExclusion';
 import { buildCertificateInput, downloadHotelCertificate, CERTIFICATE_WEIGHTS } from '../lib/certificate';
+import { downloadAuditExport, fetchAuditRecords } from '../lib/auditExport';
 import { BONUS_RULES, bonusRuleForCategory, bonusCategoryAppliesTo } from '../lib/bonusRules';
 import { createSubmissionSync } from '../lib/submissionSync';
 import { fetchMasterHotels } from '../lib/hotelsService';
@@ -2457,6 +2458,28 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         deductions,
         idsForHotel: hotel => Array.from(hotelAssociatedIdsMap.get(String(hotel.id)) ?? [])
     }), [includedHotels, items, catList, departments, progressSubmissions, deductions, hotelAssociatedIdsMap]);
+
+    // Downloads the audit results as an Excel workbook, one tab per audit department, with every hotel and every audit record
+    const [isExportingAuditResults, setIsExportingAuditResults] = useState(false);
+    const handleExportAuditResults = async (departmentNames: string[]) => {
+        setIsExportingAuditResults(true);
+        try {
+            const records = await fetchAuditRecords();
+            downloadAuditExport({
+                results: auditResults,
+                items,
+                categories: catList,
+                departments,
+                records,
+                idsForHotel: hotelId => Array.from(hotelAssociatedIdsMap.get(String(hotelId)) ?? [])
+            }, departmentNames);
+        } catch (err: any) {
+            console.error('Error exporting audit results:', err);
+            setSupabaseErrorMsg(`Audit results export failed: ${err?.message || 'request failed'}`);
+        } finally {
+            setIsExportingAuditResults(false);
+        }
+    };
 
     // Builds and downloads the Brand Excellence certificate for one hotel's audit result
     const handleDownloadCertificate = async (result: {
@@ -5368,6 +5391,8 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                         progressDataError={progressDataError}
                         fetchProgressSubmissions={fetchProgressSubmissions}
                         handleDownloadCertificate={handleDownloadCertificate}
+                        handleExportAuditResults={handleExportAuditResults}
+                        isExportingAuditResults={isExportingAuditResults}
                         onBackToReport={() => { setSubView('inspection'); setSearchQuery(''); }}
                     />
                 ) : subView === 'progress_report' ? (

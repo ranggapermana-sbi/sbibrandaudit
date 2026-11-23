@@ -256,9 +256,16 @@ const drawSummaryPage = (doc: jsPDF, input: CertificateInput, logo: string | nul
     const x0 = 31;
     const colWidths = [78, 36, 46, 38, 38];
     const headerY = 58;
-    const headerHeight = 10;
+    const headerHeight = 13;
     const rowHeight = 12;
-    const headers = ['CATEGORY', 'AUDIT WEIGHTAGE', 'HOTEL / APPLICABLE FULL SCORE', 'HOTEL % SCORE', 'BONUS SCORE'];
+    // Each label is split into lines that fit its column, so the words do not run into each other
+    const headers: string[][] = [
+        ['CATEGORY'],
+        ['AUDIT', 'WEIGHTAGE'],
+        ['HOTEL /', 'APPLICABLE', 'FULL SCORE'],
+        ['HOTEL %', 'SCORE'],
+        ['BONUS', 'SCORE']
+    ];
 
     const colX: number[] = [];
     colWidths.reduce((x, w, i) => { colX[i] = x; return x + w; }, x0);
@@ -266,11 +273,16 @@ const drawSummaryPage = (doc: jsPDF, input: CertificateInput, logo: string | nul
 
     doc.setFillColor(...BROWN);
     doc.rect(x0, headerY, tableWidth, headerHeight, 'F');
-    headers.forEach((header, i) => {
+    const LINE_HEIGHT = 3.3;
+    headers.forEach((lines, i) => {
         doc.setFont(SANS, 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(...WHITE);
-        doc.text(header, colX[i] + colWidths[i] / 2, headerY + 6.2, { align: 'center' });
+        // Lines are centred vertically in the header row
+        lines.forEach((line, n) => {
+            const offset = (n - (lines.length - 1) / 2) * LINE_HEIGHT;
+            doc.text(line, colX[i] + colWidths[i] / 2, headerY + headerHeight / 2 + offset + 1.1, { align: 'center' });
+        });
     });
 
     doc.setDrawColor(90, 90, 90);
