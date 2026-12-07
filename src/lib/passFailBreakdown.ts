@@ -1,7 +1,9 @@
-import type { AuditResult, AuditStatus } from './auditResults';
+import type { AuditResult } from './auditResults';
 
 // Pass/Fail breakdown for the admin Pass/Fail dashboard.
-// Splits every hotel's audit result by Region, Country, Brand, and whether the hotel has an approved
+// Follows the Audit Results data: a hotel's status there (passed or failed) is what is counted.
+// Hotels that are not audited are left out of every count and every pie.
+// Splits the audited hotels by Region, Country, Brand, and whether the hotel has an approved
 // staff member whose role is Marcomm/PR (a dedicated marketing communications person).
 
 export type BreakdownDimension = 'region' | 'country' | 'brand' | 'marcomm';
@@ -9,7 +11,6 @@ export type BreakdownDimension = 'region' | 'country' | 'brand' | 'marcomm';
 export interface BreakdownCounts {
     passed: number;
     failed: number;
-    notAudited: number;
 }
 
 export interface BreakdownGroup extends BreakdownCounts {
@@ -29,6 +30,9 @@ export const MARCOMM_ROLE = 'marcomm/pr';
 
 const norm = (value: unknown) => String(value ?? '').trim().toLowerCase();
 
+// Only hotels that have been audited take part in the dashboard calculation.
+export const isAuditedResult = (result: AuditResult): boolean => result.status !== 'not_audited';
+
 // A profile belongs to a hotel the same way the admin screen binds users to hotels:
 // by hotel id (may hold several comma-separated ids), hotel code or hotel name.
 export const profileBelongsToHotel = (profile: BreakdownProfile, hotel: { hotelId: string; code: string; name: string }): boolean => {
@@ -45,12 +49,11 @@ export const profileBelongsToHotel = (profile: BreakdownProfile, hotel: { hotelI
 export const hotelHasDedicatedMarcomm = (hotel: { hotelId: string; code: string; name: string }, profiles: BreakdownProfile[]): boolean =>
     profiles.some(p => p.is_approved !== false && norm(p.role) === MARCOMM_ROLE && profileBelongsToHotel(p, hotel));
 
-const emptyCounts = (): BreakdownCounts => ({ passed: 0, failed: 0, notAudited: 0 });
+const emptyCounts = (): BreakdownCounts => ({ passed: 0, failed: 0 });
 
-const addStatus = (counts: BreakdownCounts, status: AuditStatus) => {
-    if (status === 'passed') counts.passed += 1;
-    else if (status === 'failed') counts.failed += 1;
-    else counts.notAudited += 1;
+const addStatus = (counts: BreakdownCounts, result: AuditResult) => {
+    if (result.status === 'passed') counts.passed += 1;
+    else if (result.status === 'failed') counts.failed += 1;
 };
 
 const groupBy = (results: AuditResult[], keyOf: (r: AuditResult) => { key: string; label: string }): BreakdownGroup[] => {
@@ -62,7 +65,7 @@ const groupBy = (results: AuditResult[], keyOf: (r: AuditResult) => { key: strin
             group = { key, label, ...emptyCounts() };
             groups.set(key, group);
         }
-        addStatus(group, result.status);
+        addStatus(group, result);
     });
     return Array.from(groups.values()).sort((a, b) => a.label.localeCompare(b.label));
 };
@@ -73,10 +76,11 @@ export const buildPassFailBreakdown = (
     results: AuditResult[],
     profiles: BreakdownProfile[]
 ): Record<BreakdownDimension, BreakdownGroup[]> => {
-    const region = groupBy(results, r => ({ key: norm(r.region) || 'unassigned', label: textOrUnassigned(r.region) }));
-    const country = groupBy(results, r => ({ key: norm(r.country) || 'unassigned', label: textOrUnassigned(r.country) }));
-    const brand = groupBy(results, r => ({ key: norm(r.brand) || 'unassigned', label: textOrUnassigned(r.brand) }));
-    const marcomm = groupBy(results, r => hotelHasDedicatedMarcomm(r, profiles)
+    const audited = results.filter(isAuditedResult);
+    const region = groupBy(audited, r => ({ key: norm(r.region) || 'unassigned', label: textOrUnassigned(r.region) }));
+    const country = groupBy(audited, r => ({ key: norm(r.country) || 'unassigned', label: textOrUnassigned(r.country) }));
+    const brand = groupBy(audited, r => ({ key: norm(r.brand) || 'unassigned', label: textOrUnassigned(r.brand) }));
+    const marcomm = groupBy(audited, r => hotelHasDedicatedMarcomm(r, profiles)
         ? { key: 'yes', label: 'With Dedicated Marcomm/PR' }
         : { key: 'no', label: 'Without Dedicated Marcomm/PR' });
 
@@ -105,19 +109,19 @@ export const departmentScoreOf = (result: AuditResult, departmentId: string): nu
     return max > 0 ? Math.round((earned / max) * 100) : null;
 };
 
-// Pass/fail per audit department. A department passes when the hotel's department score reaches the
-// hotel's pass mark (the same mark used for the overall result). Hotels with no score in a department are not audited there.
+// Pass/fail per audit department, for audited hotels only. A department passes when the hotel's department score
+// reaches the hotel's pass mark (the same mark used for the overall result). A hotel with no score in a department
+// is not audited there, so it is left out of that department's pie.
 export const buildDepartmentBreakdown = (results: AuditResult[], departments: DepartmentRef[]): BreakdownGroup[] =>
     AUDIT_DEPARTMENT_NAMES.map(name => {
         const department = departments.find(d => d.name === name);
         const group: BreakdownGroup = { key: name, label: name, ...emptyCounts() };
-        results.forEach(result => {
+        results.filter(isAuditedResult).forEach(result => {
             // Reduced scheme hotels do not take part in their excluded department, so they are left out of that pie
             if (result.reducedExcludedDepartment === name) return;
             const score = department ? departmentScoreOf(result, String(department.id)) : null;
-            if (score === null) {
-                group.notAudited += 1;
-            } else if (score >= result.passMark) {
+            if (score === null) return;
+            if (score >= result.passMark) {
                 group.passed += 1;
             } else {
                 group.failed += 1;
@@ -128,6 +132,33 @@ export const buildDepartmentBreakdown = (results: AuditResult[], departments: De
 
 export const overallCounts = (results: AuditResult[]): BreakdownCounts => {
     const counts = emptyCounts();
-    results.forEach(r => addStatus(counts, r.status));
+    results.filter(isAuditedResult).forEach(r => addStatus(counts, r));
     return counts;
+};
+
+// Drill-down for one audit department: pass/fail per scored category in that department, for audited hotels only.
+// A category passes when the hotel's score in it reaches the hotel's pass mark. Hotels with no score in a category are left out.
+export const buildCategoryBreakdown = (results: AuditResult[], departmentName: string, departments: DepartmentRef[]): BreakdownGroup[] => {
+    const department = departments.find(d => d.name === departmentName);
+    if (!department) return [];
+    const departmentId = String(department.id);
+    const audited = results.filter(isAuditedResult).filter(r => r.reducedExcludedDepartment !== departmentName);
+
+    const groups = new Map<string, BreakdownGroup>();
+    audited.forEach(result => {
+        result.categories.forEach(cat => {
+            if (cat.isBonus || cat.departmentId !== departmentId) return;
+            let group = groups.get(cat.id);
+            if (!group) {
+                group = { key: cat.id, label: cat.name, ...emptyCounts() };
+                groups.set(cat.id, group);
+            }
+            if (cat.percentage >= result.passMark) {
+                group.passed += 1;
+            } else {
+                group.failed += 1;
+            }
+        });
+    });
+    return Array.from(groups.values()).sort((a, b) => a.label.localeCompare(b.label));
 };
