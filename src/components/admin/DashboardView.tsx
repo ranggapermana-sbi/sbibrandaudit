@@ -323,41 +323,41 @@ export const DashboardView: React.FC<DashboardViewProps> = (props) => {
                         {/* Audit Score Simulator entry (admin only), simulation only */}
                         {userProfile?.access_level === 'admin' && (
                             <button
-                                type="button"
-                                onClick={() => { setSubView('audit_simulator'); }}
-                                className="w-full flex items-center justify-between p-5 mt-6 bg-white hover:bg-slate-50/80 rounded-[20px] border border-slate-150/80 cursor-pointer hover:border-indigo-200 active:scale-[0.99] transition-all"
-                            >
-                                <div className="flex items-center gap-4">
-                                    <div className="w-11 h-11 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-                                        <FlaskConical size={20} />
-                                    </div>
-                                    <div>
-                                        <p className="text-sm font-bold text-slate-800 tracking-tight">Audit Score Simulator</p>
-                                        <p className="text-xs text-slate-400 mt-0.5">Change section maxima and department weightage, see which hotels pass, then apply a scenario live if approved. Saving changes nothing until you apply it.</p>
-                                    </div>
+                            type="button"
+                            onClick={() => { setSubView('audit_simulator'); }}
+                            className="w-full flex items-center justify-between p-5 mt-6 bg-white hover:bg-slate-50/80 rounded-[20px] border border-slate-150/80 cursor-pointer hover:border-indigo-200 active:scale-[0.99] transition-[transform,background-color,border-color] duration-200 group shadow-[0_4px_24px_rgba(15,23,42,0.01)] text-left outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+                        >
+                            <div className="flex items-center gap-4">
+                                <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-105">
+                                    <FlaskConical size={20} />
                                 </div>
-                                <ChevronRight className="text-slate-300" size={18} />
-                            </button>
+                                <div>
+                                    <p className="text-sm font-bold text-slate-800 tracking-tight">Audit Score Simulator</p>
+                                    <p className="text-xs text-slate-400 mt-0.5">Change section maxima and department weightage, compare results, then apply a scenario live if approved.</p>
+                                </div>
+                            </div>
+                            <ChevronRight className="text-slate-300 group-hover:text-indigo-600 group-hover:translate-x-1 transition-[transform,color] duration-200" size={18} />
+                        </button>
                         )}
 
                         {/* Alternative Certificate entry (admin only): a separate calculation for review */}
                         {userProfile?.access_level === 'admin' && (
                             <button
-                                type="button"
-                                onClick={() => { setSubView('alternative_certificate'); }}
-                                className="w-full flex items-center justify-between p-5 mt-4 bg-white hover:bg-slate-50/80 rounded-[20px] border border-slate-150/80 cursor-pointer hover:border-indigo-200 active:scale-[0.99] transition-all"
-                            >
-                                <div className="flex items-center gap-4">
-                                    <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
-                                        <Award size={20} />
-                                    </div>
-                                    <div>
-                                        <p className="text-sm font-bold text-slate-800 tracking-tight">Alternative Certificate</p>
-                                        <p className="text-xs text-slate-400 mt-0.5">Separate calculation with its own department weightage (Branding & Marketing, Online Reputation, CRM & Loyalty) and bonus. Passed and failed by department, category and item. Not the official certificate.</p>
-                                    </div>
+                            type="button"
+                            onClick={() => { setSubView('alternative_certificate'); }}
+                            className="w-full flex items-center justify-between p-5 mt-6 bg-white hover:bg-slate-50/80 rounded-[20px] border border-slate-150/80 cursor-pointer hover:border-indigo-200 active:scale-[0.99] transition-[transform,background-color,border-color] duration-200 group shadow-[0_4px_24px_rgba(15,23,42,0.01)] text-left outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+                        >
+                            <div className="flex items-center gap-4">
+                                <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-105">
+                                    <Award size={20} />
                                 </div>
-                                <ChevronRight className="text-slate-300" size={18} />
-                            </button>
+                                <div>
+                                    <p className="text-sm font-bold text-slate-800 tracking-tight">Alternative Certificate</p>
+                                    <p className="text-xs text-slate-400 mt-0.5">Separate calculation for review, with its own weights and bonus. Drill down by department, category and item.</p>
+                                </div>
+                            </div>
+                            <ChevronRight className="text-slate-300 group-hover:text-indigo-600 group-hover:translate-x-1 transition-[transform,color] duration-200" size={18} />
+                        </button>
                         )}
 
                         {/* Pass / Fail Dashboard entry, placed above the app footer */}
