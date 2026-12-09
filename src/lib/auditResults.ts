@@ -1,6 +1,7 @@
 import { AuditCategory, AuditItem, Department, Hotel } from '../types';
 import { BONUS_RULES, bonusRuleForCategory, bonusCategoryAppliesTo } from './bonusRules';
 import { CERTIFICATE_WEIGHTS } from './certificate';
+import { isExcludedHotel } from './hotelExclusion';
 
 // Audit results: per hotel, the weighted audit score from the department percentages (40/30/15/15),
 // plus the bonus from passed BONUS items, capped at 100. A hotel passes at AUDIT_PASS_THRESHOLD or more.
@@ -121,6 +122,8 @@ export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => 
 
     return input.hotels
         .filter(h => h.brandClass !== 'Corporate' && h.id !== 'sbi-test' && h.id !== 'sbi-dummy')
+        // Excluded hotels (including duplicates such as SCTH) never reach any calculation, whatever list was passed in
+        .filter(h => !isExcludedHotel(h))
         .map(hotel => {
             const idsFound = input.idsForHotel(hotel);
             const possibleIds: string[] = idsFound.length > 0 ? idsFound : [String(hotel.id).trim().toLowerCase()];

@@ -26,6 +26,7 @@ export const EXCLUDED_HOTEL_CODES: ReadonlySet<string> = new Set([
     'SBITEST',  // Swiss-Belhotel Test
     'GBSE',     // Grand Swiss-Belhotel Waterfront Seef
     'SBII',     // Swiss-Belhotel International Indonesia
+    'SCTH',     // Duplicate of SECD (Swiss-Belexpress Cideng); SECD holds the submissions and user
 ]);
 
 export const isExcludedHotelCode = (code: unknown): boolean =>

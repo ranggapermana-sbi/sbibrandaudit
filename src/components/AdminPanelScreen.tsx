@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { ArrowLeft, CheckCircle, Clock, Building, BarChart3, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, ArrowUpDown, Plus, Trash2, Edit, Search, X, AlertCircle, MapPin, Settings2, Calendar, Star, Briefcase, ClipboardList, FileCheck, Layers, Package, Camera, ImageIcon, FileText, Hash, Type, CheckSquare, Users, ShieldCheck, Percent, GripVertical, ChevronUp, ChevronDown, Eye, User, RefreshCw, CheckCircle2, Maximize2, ExternalLink, ZoomIn, Database, Copy, Check, Lock, Unlock, Upload, UploadCloud, Loader2, Sparkles, FolderCheck, ClipboardCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle, Clock, ChevronRight, ChevronLeft, ChevronsLeft, ChevronsRight, ArrowUpDown, Plus, Trash2, Edit, Search, X, AlertCircle, MapPin, Settings2, Calendar, Star, Briefcase, ClipboardList, FileCheck, Layers, Package, Camera, ImageIcon, FileText, Hash, Type, CheckSquare, Users, ShieldCheck, Percent, GripVertical, ChevronUp, ChevronDown, Eye, User, RefreshCw, CheckCircle2, Maximize2, ExternalLink, ZoomIn, Database, Copy, Check, Lock, Unlock, Upload, UploadCloud, Loader2, Sparkles, FolderCheck, ClipboardCheck } from 'lucide-react';
 import { supabase, HOTELS_URL, HOTELS_KEY } from '../lib/supabase';
 import { apiCache } from '../lib/cache';
 import { isExcludedHotel, withoutExcludedHotels } from '../lib/hotelExclusion';
@@ -8,10 +8,11 @@ import { downloadAuditExport, fetchAuditRecords } from '../lib/auditExport';
 import { BONUS_RULES, bonusRuleForCategory, bonusCategoryAppliesTo } from '../lib/bonusRules';
 import { createSubmissionSync } from '../lib/submissionSync';
 import { fetchMasterHotels } from '../lib/hotelsService';
-import { AUDIT_PASS_THRESHOLD, computeAuditResults } from '../lib/auditResults';
+import { AUDIT_PASS_THRESHOLD, computeAuditResults, AuditResultsInput } from '../lib/auditResults';
 import { AuditResultsView } from './admin/AuditResultsView';
 import { DeductionsView } from './admin/DeductionsView';
 import { PassFailDashboardView } from './admin/PassFailDashboardView';
+import { AuditSimulatorView } from './admin/AuditSimulatorView';
 import { AuditDeduction, fetchActiveDeductions } from '../lib/deductions';
 import { ProgressReportView } from './admin/ProgressReportView';
 import { InspectionV2View } from './admin/InspectionV2View';
@@ -116,11 +117,6 @@ const getRoleStyles = (accessLevel: string) => {
     return { bg: 'bg-amber-50/40', text: 'text-amber-700', icon: <User size={14}/> };
 };
 
-const stats = [
-    { title: 'Total Submissions', value: '142', icon: BarChart3, color: 'text-indigo-600' },
-    { title: 'Active Properties', value: '100', icon: Building, color: 'text-emerald-600' },
-];
-
 const recentSubmissions = [
     { property: 'Swiss-Belhotel Seef', audit: 'Lobby & Reception', status: 'Pending', date: 'May 20' },
     { property: 'Swiss-Belresidences Juffair', audit: 'Guest Rooms', status: 'Approved', date: 'May 19' },
@@ -170,7 +166,7 @@ const getAlignedMainUrl = (rawUrl: string, key: string): string => {
 const MAIN_URL = getAlignedMainUrl(MAIN_URL_RAW, MAIN_KEY);
 
 export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { userProfile: any, onBack: () => void, onLogout: () => void }) {
-    const [subView, setSubView] = useState<'dashboard' | 'departments' | 'hotels' | 'batches' | 'categories' | 'items' | 'groups' | 'users' | 'access' | 'inspection' | 'inspection_v2' | 'auditor_assignment' | 'progress_report' | 'audit_results' | 'deductions' | 'pass_fail_dashboard'>('dashboard');
+    const [subView, setSubView] = useState<'dashboard' | 'departments' | 'hotels' | 'batches' | 'categories' | 'items' | 'groups' | 'users' | 'access' | 'inspection' | 'inspection_v2' | 'auditor_assignment' | 'progress_report' | 'audit_results' | 'deductions' | 'pass_fail_dashboard' | 'audit_simulator'>('dashboard');
     const [progressRegionFilter, setProgressRegionFilter] = useState<string>('');
     const [progressCountryFilter, setProgressCountryFilter] = useState<string>('');
     const [progressBrandFilter, setProgressBrandFilter] = useState<string>('');
@@ -271,9 +267,6 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         }
     };
 
-    // Active Properties stats modal
-    const [statsModalType, setStatsModalType] = useState<'auditees' | 'brand_leads' | null>(null);
-    const [statsModalCopied, setStatsModalCopied] = useState(false);
 
     // Reset Progress PIN Modal States
     const [isResetPinModalOpen, setIsResetPinModalOpen] = useState(false);
@@ -309,7 +302,6 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                 setShowSqlModal(false);
                 setIsResetPinModalOpen(false);
                 setIsV2PinModalOpen(false);
-                setStatsModalType(null);
                 setResetPinValue('');
                 setResetPinError('');
                 setV2PinValue('');
@@ -1240,7 +1232,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         }
     }, []);
     useEffect(() => {
-        if (subView === 'deductions' || subView === 'audit_results' || subView === 'pass_fail_dashboard') {
+        if (subView === 'deductions' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator') {
             fetchDeductions();
         }
     }, [subView, fetchDeductions]);
@@ -1272,7 +1264,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
     }, [progressSync]);
 
     useEffect(() => {
-        if (subView !== 'inspection' && subView !== 'progress_report' && subView !== 'audit_results' && subView !== 'pass_fail_dashboard') return;
+        if (subView !== 'inspection' && subView !== 'progress_report' && subView !== 'audit_results' && subView !== 'pass_fail_dashboard' && subView !== 'audit_simulator') return;
 
         // The progress report only needs the light progress columns; inspection still needs full rows
         const refreshSubmissions = subView === 'inspection' ? fetchAllSubmissions : fetchProgressSubmissions;
@@ -2197,7 +2189,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         if (subView === 'hotels' || subView === 'progress_report' || subView === 'inspection') {
             fetchFinalizedStatuses();
         }
-        if (subView === 'progress_report' || subView === 'audit_results' || subView === 'pass_fail_dashboard') {
+        if (subView === 'progress_report' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator') {
             // Force refresh: the report must not use cached reference data (hotels, groups, items, categories)
             fetchHotelsFromSupabase(true);
             fetchDepartmentsFromSupabase();
@@ -2449,7 +2441,8 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
     // Department groups in the hotel breakdown: keyed by hotel and department. false means expanded; missing means collapsed (the default)
     const [collapsedAuditDepartments, setCollapsedAuditDepartments] = useState<Record<string, boolean>>({});
 
-    const auditResults = useMemo(() => computeAuditResults({
+    // The one input used for every audit result calculation (real results and the simulator)
+    const auditResultsInput = useMemo<AuditResultsInput>(() => ({
         hotels: includedHotels,
         items,
         categories: catList,
@@ -2458,6 +2451,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         deductions,
         idsForHotel: hotel => Array.from(hotelAssociatedIdsMap.get(String(hotel.id)) ?? [])
     }), [includedHotels, items, catList, departments, progressSubmissions, deductions, hotelAssociatedIdsMap]);
+    const auditResults = useMemo(() => computeAuditResults(auditResultsInput), [auditResultsInput]);
 
     // Downloads the audit results as an Excel workbook, one tab per audit department, with every hotel and every audit record
     const [isExportingAuditResults, setIsExportingAuditResults] = useState(false);
@@ -5084,7 +5078,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                         </button>
                     )}
                     <h1 className="text-xl font-bold text-slate-900 tracking-tight ml-3">
-                        {subView === 'departments' ? 'Audit Departments' : subView === 'hotels' ? 'Master Hotel List' : subView === 'batches' ? 'Audit Batch' : subView === 'categories' ? 'Audit Category' : subView === 'items' ? 'Audit Items' : subView === 'groups' ? 'Audit Groups' : subView === 'users' ? 'User Management' : subView === 'inspection_v2' ? 'Audit Inspection v2' : subView === 'inspection' ? 'Audit Inspection (v1)' : subView === 'progress_report' ? 'Audit Progress Report' : subView === 'pass_fail_dashboard' ? 'Pass / Fail Dashboard' : 'Admin Dashboard'}
+                        {subView === 'departments' ? 'Audit Departments' : subView === 'hotels' ? 'Master Hotel List' : subView === 'batches' ? 'Audit Batch' : subView === 'categories' ? 'Audit Category' : subView === 'items' ? 'Audit Items' : subView === 'groups' ? 'Audit Groups' : subView === 'users' ? 'User Management' : subView === 'inspection_v2' ? 'Audit Inspection v2' : subView === 'inspection' ? 'Audit Inspection (v1)' : subView === 'progress_report' ? 'Audit Progress Report' : subView === 'pass_fail_dashboard' ? 'Pass / Fail Dashboard' : subView === 'audit_simulator' ? 'Audit Score Simulator' : 'Admin Dashboard'}
                     </h1>
                 </div>
                 <div className="flex items-center gap-3">
@@ -5139,10 +5133,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                         setProgressSearchQuery={setProgressSearchQuery}
                         setSearchQuery={setSearchQuery}
                         setSelectedAuditResultId={setSelectedAuditResultId}
-                        setStatsModalCopied={setStatsModalCopied}
-                        setStatsModalType={setStatsModalType}
                         setSubView={setSubView}
-                        stats={stats}
                         supabaseConnected={supabaseConnected}
                         userProfile={userProfile}
                         onBackToDashboard={() => { setSubView('dashboard'); setSearchQuery(''); }}
@@ -5366,6 +5357,16 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                         adminName={userProfile ? (`${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim() || userProfile.email || 'Admin') : 'Admin'}
                         onBackToDashboard={() => { setSubView('inspection'); setSearchQuery(''); }}
                     />
+                ) : subView === 'audit_simulator' ? (
+                    userProfile?.access_level === 'admin' ? (
+                        <AuditSimulatorView
+                            auditInput={auditResultsInput}
+                            groups={groups}
+                            liveResults={auditResults}
+                            adminName={userProfile ? (`${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim() || userProfile.email || 'Admin') : 'Admin'}
+                            onBackToDashboard={() => { setSubView('dashboard'); setSearchQuery(''); }}
+                        />
+                    ) : null
                 ) : subView === 'pass_fail_dashboard' ? (
                     <PassFailDashboardView
                         auditResults={auditResults}
@@ -7826,184 +7827,6 @@ CREATE POLICY "Public Delete" ON storage.objects FOR DELETE USING ( bucket_id = 
                 </div>
             )}
 
-            {/* Active Properties stats details modal */}
-            {statsModalType && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
-                    <div className="bg-white w-full max-w-lg p-6 rounded-3xl border border-slate-200 shadow-xl relative animate-scaleUp">
-                        <button 
-                            onClick={() => setStatsModalType(null)}
-                            className="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 transition-all"
-                        >
-                            <X size={18} />
-                        </button>
-
-                        <h3 className="text-lg font-bold text-slate-900 mb-1 flex items-center gap-2">
-                            <span className={`w-2.5 h-2.5 rounded-full ${statsModalType === 'auditees' ? 'bg-rose-500 animate-pulse' : 'bg-amber-500 animate-pulse'}`}></span>
-                            {statsModalType === 'auditees' ? 'Hotels without Auditees' : 'Hotels without Brand Leads'}
-                        </h3>
-                        <p className="text-xs text-slate-500 mb-6 font-medium">
-                            {statsModalType === 'auditees' 
-                                ? 'The following properties currently do not have any registered or onboarded auditee user accounts.' 
-                                : 'The following properties currently do not have a designated Brand Lead assigned.'}
-                        </p>
-
-                        <div className="space-y-4">
-                            {/* Copy button */}
-                            <div className="flex justify-end">
-                                <button
-                                    onClick={() => {
-                                        const matchingHotels = includedHotels.filter(hotel => {
-                                            if (hotel.id === 'sbi-test' || hotel.id === 'sbi-dummy') return false;
-                                            const matches = statsModalType === 'auditees' ? !profilesList.some(p => {
-                                                const isAuditee = p.access_level !== 'admin' && p.access_level !== 'auditor';
-                                                if (!isAuditee) return false;
-
-                                                const hotelIdLower = String(hotel.id).toLowerCase();
-                                                const hotelCodeLower = hotel.code ? String(hotel.code).toLowerCase() : '';
-                                                const hotelNameLower = hotel.name ? String(hotel.name).toLowerCase() : '';
-
-                                                const pIdLower = p.hotel_id ? String(p.hotel_id).toLowerCase() : '';
-                                                const pCodeLower = p.hotel_code ? String(p.hotel_code).toLowerCase() : '';
-                                                const pNameLower = p.hotel_name ? String(p.hotel_name).toLowerCase() : '';
-
-                                                const pIds = p.hotel_id ? String(p.hotel_id).split(',').map((s: string) => s.trim().toLowerCase()) : [];
-
-                                                const matchesId = pIds.includes(hotelIdLower) || pIdLower === hotelIdLower;
-                                                const matchesCode = hotelCodeLower && pCodeLower === hotelCodeLower;
-                                                const matchesName = hotelNameLower && pNameLower === hotelNameLower;
-
-                                                return matchesId || matchesCode || matchesName;
-                                            }) : !profilesList.some(p => {
-                                                const isBrandLead = !!p.is_brand_audit_lead;
-                                                if (!isBrandLead) return false;
-
-                                                const hotelIdLower = String(hotel.id).toLowerCase();
-                                                const hotelCodeLower = hotel.code ? String(hotel.code).toLowerCase() : '';
-                                                const hotelNameLower = hotel.name ? String(hotel.name).toLowerCase() : '';
-
-                                                const pIdLower = p.hotel_id ? String(p.hotel_id).toLowerCase() : '';
-                                                const pCodeLower = p.hotel_code ? String(p.hotel_code).toLowerCase() : '';
-                                                const pNameLower = p.hotel_name ? String(p.hotel_name).toLowerCase() : '';
-
-                                                const pIds = p.hotel_id ? String(p.hotel_id).split(',').map((s: string) => s.trim().toLowerCase()) : [];
-
-                                                const matchesId = pIds.includes(hotelIdLower) || pIdLower === hotelIdLower;
-                                                const matchesCode = hotelCodeLower && pCodeLower === hotelCodeLower;
-                                                const matchesName = hotelNameLower && pNameLower === hotelNameLower;
-
-                                                return matchesId || matchesCode || matchesName;
-                                            });
-                                            return matches;
-                                        });
-
-                                        const textToCopy = matchingHotels.map(h => `- ${h.name}${h.code ? ` (#${h.code})` : ''}`).join('\n');
-                                        navigator.clipboard.writeText(textToCopy);
-                                        setStatsModalCopied(true);
-                                        setTimeout(() => setStatsModalCopied(false), 2000);
-                                    }}
-                                    className={`px-4 py-2 text-xs font-bold rounded-xl shadow-sm border transition-all flex items-center gap-1.5 active:scale-95 ${
-                                        statsModalCopied 
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                                            : 'bg-indigo-50 hover:bg-indigo-100/60 text-indigo-700 border-indigo-100'
-                                    }`}
-                                >
-                                    {statsModalCopied ? (
-                                        <>
-                                            <Check size={13} />
-                                            <span>Copied List!</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Copy size={13} />
-                                            <span>Copy Hotel List</span>
-                                        </>
-                                    )}
-                                </button>
-                            </div>
-
-                            {/* Hotel list container */}
-                            <div className="border border-slate-100 rounded-2xl bg-slate-50/50 max-h-[300px] overflow-y-auto divide-y divide-slate-100">
-                                {(() => {
-                                    const filteredList = includedHotels.filter(hotel => {
-                                        if (hotel.id === 'sbi-test' || hotel.id === 'sbi-dummy') return false;
-                                        const matches = statsModalType === 'auditees' ? !profilesList.some(p => {
-                                            const isAuditee = p.access_level !== 'admin' && p.access_level !== 'auditor';
-                                            if (!isAuditee) return false;
-
-                                            const hotelIdLower = String(hotel.id).toLowerCase();
-                                            const hotelCodeLower = hotel.code ? String(hotel.code).toLowerCase() : '';
-                                            const hotelNameLower = hotel.name ? String(hotel.name).toLowerCase() : '';
-
-                                            const pIdLower = p.hotel_id ? String(p.hotel_id).toLowerCase() : '';
-                                            const pCodeLower = p.hotel_code ? String(p.hotel_code).toLowerCase() : '';
-                                            const pNameLower = p.hotel_name ? String(p.hotel_name).toLowerCase() : '';
-
-                                            const pIds = p.hotel_id ? String(p.hotel_id).split(',').map((s: string) => s.trim().toLowerCase()) : [];
-
-                                            const matchesId = pIds.includes(hotelIdLower) || pIdLower === hotelIdLower;
-                                            const matchesCode = hotelCodeLower && pCodeLower === hotelCodeLower;
-                                            const matchesName = hotelNameLower && pNameLower === hotelNameLower;
-
-                                            return matchesId || matchesCode || matchesName;
-                                        }) : !profilesList.some(p => {
-                                            const isBrandLead = !!p.is_brand_audit_lead;
-                                            if (!isBrandLead) return false;
-
-                                            const hotelIdLower = String(hotel.id).toLowerCase();
-                                            const hotelCodeLower = hotel.code ? String(hotel.code).toLowerCase() : '';
-                                            const hotelNameLower = hotel.name ? String(hotel.name).toLowerCase() : '';
-
-                                            const pIdLower = p.hotel_id ? String(p.hotel_id).toLowerCase() : '';
-                                            const pCodeLower = p.hotel_code ? String(p.hotel_code).toLowerCase() : '';
-                                            const pNameLower = p.hotel_name ? String(p.hotel_name).toLowerCase() : '';
-
-                                            const pIds = p.hotel_id ? String(p.hotel_id).split(',').map((s: string) => s.trim().toLowerCase()) : [];
-
-                                            const matchesId = pIds.includes(hotelIdLower) || pIdLower === hotelIdLower;
-                                            const matchesCode = hotelCodeLower && pCodeLower === hotelCodeLower;
-                                            const matchesName = hotelNameLower && pNameLower === hotelNameLower;
-
-                                            return matchesId || matchesCode || matchesName;
-                                        });
-                                        return matches;
-                                    });
-
-                                    if (filteredList.length === 0) {
-                                        return (
-                                            <div className="p-8 text-center text-slate-400 text-xs font-semibold">
-                                                All active properties have been successfully assigned!
-                                            </div>
-                                        );
-                                    }
-
-                                    return filteredList.map((hotel) => (
-                                        <div key={hotel.id} className="p-3.5 flex items-center justify-between hover:bg-slate-50 transition-colors">
-                                            <div className="flex-1 min-w-0">
-                                                <p className="text-xs font-bold text-slate-800 truncate">{hotel.name}</p>
-                                                <p className="text-[10px] text-slate-400 font-medium mt-0.5">{hotel.location || 'Unknown Location'}</p>
-                                            </div>
-                                            {hotel.code && (
-                                                <span className="font-mono text-[10px] font-bold text-indigo-600 bg-indigo-50/75 border border-indigo-100 px-2 py-0.5 rounded-lg shrink-0">
-                                                    #{hotel.code}
-                                                </span>
-                                            )}
-                                        </div>
-                                    ));
-                                })()}
-                            </div>
-                        </div>
-
-                        <div className="mt-6 flex justify-end">
-                            <button
-                                onClick={() => setStatsModalType(null)}
-                                className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all active:scale-95"
-                            >
-                                Close
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }
