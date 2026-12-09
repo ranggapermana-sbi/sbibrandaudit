@@ -47,6 +47,8 @@ export interface CertificateInput {
     bonusTotal: number;
     categories: CertificateCategoryScore[];
     weightedTotal: number;
+    // Set for a certificate calculated another way (for example "Alternative calculation"). Added to the title and file name.
+    variant?: string;
 }
 
 export interface CertificateResult {
@@ -79,12 +81,18 @@ export const buildCertificateInput = (
     hotel: { name: string; code: string },
     result: CertificateResult,
     resultCategories: ResultCategory[],
-    departments: DepartmentRef[]
+    departments: DepartmentRef[],
+    // Live department weights (from the active scoring configuration). Defaults to CERTIFICATE_WEIGHTS.
+    weightsByDepartment?: Record<string, number>
 ): CertificateInput => {
     const scored = resultCategories.filter(c => !c.isBonus);
 
     // Reduced scheme hotels have no row for their excluded department
-    const shownWeights = CERTIFICATE_WEIGHTS.filter(def => !(result.reducedExcludedDepartment && def.department === result.reducedExcludedDepartment));
+    // Only the departments in the weights are shown, in the certificate's order
+    const shownWeights = CERTIFICATE_WEIGHTS
+        .filter(def => !weightsByDepartment || def.department in weightsByDepartment)
+        .filter(def => !(result.reducedExcludedDepartment && def.department === result.reducedExcludedDepartment))
+        .map(def => ({ ...def, weight: weightsByDepartment?.[def.department] ?? def.weight }));
     const categories: CertificateCategoryScore[] = shownWeights.map(def => {
         const department = departments.find(d => d.name === def.department);
         const rows = department ? scored.filter(c => c.departmentId === String(department.id)) : [];
@@ -478,7 +486,8 @@ export const downloadHotelCertificate = async (input: CertificateInput) => {
     // The file name and the PDF's own title use the same text, so the viewer tab matches the download name
     // Characters Windows does not allow in file names are removed from the hotel code
     const safeCode = input.hotelCode.replace(/[\\/:*?"<>|]/g, '').trim() || 'hotel';
-    const title = `Branding Audit ${CERTIFICATE_AUDIT_YEAR} - ${safeCode}`;
+    const baseName = `Branding Audit ${CERTIFICATE_AUDIT_YEAR} - ${safeCode}${input.variant ? ` (${input.variant.replace(/[\\/:*?"<>|]/g, '').trim()})` : ''}`;
+    const title = baseName;
     let bytes: Uint8Array;
     if (input.status === 'failed') {
         const summaryPdf = await PDFDocument.load(summaryBytes);
@@ -501,7 +510,7 @@ export const downloadHotelCertificate = async (input: CertificateInput) => {
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Branding Audit ${CERTIFICATE_AUDIT_YEAR} - ${safeCode}.pdf`;
+    link.download = `${baseName}.pdf`;
     document.body.appendChild(link);
     link.click();
     link.remove();

@@ -1,6 +1,6 @@
 import React from 'react';
 import { AuditBatch, AuditCategory, AuditGroup, Department, Hotel } from '../../types';
-import { Briefcase, Building, ChevronRight, ClipboardCheck, ClipboardList, FileCheck, FlaskConical, Layers, Package, PieChart, Percent, Settings2, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { Award, Briefcase, Building, ChevronRight, ClipboardCheck, ClipboardList, FileCheck, FlaskConical, Layers, Package, PieChart, Percent, Settings2, ShieldCheck, Sparkles, Users } from 'lucide-react';
 
 
 // Moved out of AdminPanelScreen (sub-view 'dashboard'). Values are passed in from the admin screen.
@@ -21,7 +21,7 @@ export interface DashboardViewProps {
     setProgressSearchQuery: React.Dispatch<React.SetStateAction<string>>;
     setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
     setSelectedAuditResultId: React.Dispatch<React.SetStateAction<string>>;
-    setSubView: React.Dispatch<React.SetStateAction<"dashboard" | "departments" | "hotels" | "batches" | "categories" | "items" | "groups" | "users" | "access" | "inspection" | "inspection_v2" | "auditor_assignment" | "progress_report" | "audit_results" | "deductions" | "pass_fail_dashboard" | "audit_simulator">>;
+    setSubView: React.Dispatch<React.SetStateAction<"dashboard" | "departments" | "hotels" | "batches" | "categories" | "items" | "groups" | "users" | "access" | "inspection" | "inspection_v2" | "auditor_assignment" | "progress_report" | "audit_results" | "deductions" | "pass_fail_dashboard" | "audit_simulator" | "alternative_certificate">>;
     supabaseConnected: boolean;
     userProfile: any;
 }
@@ -333,7 +333,27 @@ export const DashboardView: React.FC<DashboardViewProps> = (props) => {
                                     </div>
                                     <div>
                                         <p className="text-sm font-bold text-slate-800 tracking-tight">Audit Score Simulator</p>
-                                        <p className="text-xs text-slate-400 mt-0.5">Change Digital Marketing section maxima per brand and see which hotels pass. Simulation only.</p>
+                                        <p className="text-xs text-slate-400 mt-0.5">Change section maxima and department weightage, see which hotels pass, then apply a scenario live if approved. Saving changes nothing until you apply it.</p>
+                                    </div>
+                                </div>
+                                <ChevronRight className="text-slate-300" size={18} />
+                            </button>
+                        )}
+
+                        {/* Alternative Certificate entry (admin only): a separate calculation for review */}
+                        {userProfile?.access_level === 'admin' && (
+                            <button
+                                type="button"
+                                onClick={() => { setSubView('alternative_certificate'); }}
+                                className="w-full flex items-center justify-between p-5 mt-4 bg-white hover:bg-slate-50/80 rounded-[20px] border border-slate-150/80 cursor-pointer hover:border-indigo-200 active:scale-[0.99] transition-all"
+                            >
+                                <div className="flex items-center gap-4">
+                                    <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+                                        <Award size={20} />
+                                    </div>
+                                    <div>
+                                        <p className="text-sm font-bold text-slate-800 tracking-tight">Alternative Certificate</p>
+                                        <p className="text-xs text-slate-400 mt-0.5">Separate calculation with its own department weightage (Branding & Marketing, Online Reputation, CRM & Loyalty) and bonus. Passed and failed by department, category and item. Not the official certificate.</p>
                                     </div>
                                 </div>
                                 <ChevronRight className="text-slate-300" size={18} />

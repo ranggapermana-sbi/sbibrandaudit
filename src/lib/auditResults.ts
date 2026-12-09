@@ -8,16 +8,17 @@ import { isExcludedHotel } from './hotelExclusion';
 export const AUDIT_PASS_THRESHOLD = 85;
 
 // Reduced scheme: these hotels do not take part in Digital Marketing, so the maximum raw score is 70.
-// The base score is normalised (base ÷ 70 × 100) and must reach AUDIT_PASS_THRESHOLD before the bonus is counted.
+// The base score is normalised (base ÷ raw maximum × 100). The pass test uses the final score (after bonus and deductions) for every hotel.
 // The bonus is added after normalisation, and the maximum final score is 110.
 // Each reduced-scheme hotel leaves one department out: its raw maximum is 100 minus that department's weight.
-export const REDUCED_SCHEME_HOTELS: Record<string, { excludedDepartment: string; rawMax: number }> = {
-    SBNI: { excludedDepartment: 'Digital Marketing', rawMax: 70 },
-    MAOU: { excludedDepartment: 'Digital Marketing', rawMax: 70 },
-    GBHB: { excludedDepartment: 'Digital Marketing', rawMax: 70 },
-    RISB: { excludedDepartment: 'Digital Marketing', rawMax: 70 },
-    SBKT: { excludedDepartment: 'CRM & Loyalty', rawMax: 85 },
-    LHSB: { excludedDepartment: 'CRM & Loyalty', rawMax: 85 },
+// The raw maximum is the sum of the weights that remain (100 minus the excluded department's weight), so it follows the weightage in use.
+export const REDUCED_SCHEME_HOTELS: Record<string, { excludedDepartment: string }> = {
+    SBNI: { excludedDepartment: 'Digital Marketing' },
+    MAOU: { excludedDepartment: 'Digital Marketing' },
+    GBHB: { excludedDepartment: 'Digital Marketing' },
+    RISB: { excludedDepartment: 'Digital Marketing' },
+    SBKT: { excludedDepartment: 'CRM & Loyalty' },
+    LHSB: { excludedDepartment: 'CRM & Loyalty' },
 };
 const REDUCED_SCHEME_FINAL_MAX = 110;
 const STANDARD_FINAL_MAX = 100;
@@ -43,6 +44,19 @@ export interface AuditBonusRow {
     points: number;
 }
 
+// One audit item's contribution for one hotel. Scored items carry earned and max points; bonus items carry only passed.
+export interface AuditResultItem {
+    itemId: string;
+    name: string;
+    categoryId: string;
+    departmentId: string;
+    isBonus: boolean;
+    earned: number;
+    max: number;
+    // Scored items: a score above zero. Bonus items: a passed bonus item.
+    passed: boolean;
+}
+
 export interface AuditResult {
     hotelId: string;
     name: string;
@@ -62,10 +76,14 @@ export interface AuditResult {
     bonusRows: AuditBonusRow[];
     bonusTotal: number;
     passMark: number;
+    // The score the pass test uses: the final score, for every hotel
+    passScore: number | null;
     deductions: { percentage: number; reason: string }[];
     deductionTotal: number;
     status: AuditStatus;
     categories: AuditResultCategory[];
+    // Item-level detail behind the categories, used for drill-down
+    items: AuditResultItem[];
 }
 
 export interface AuditSubmissionRow {
@@ -85,11 +103,18 @@ export interface AuditResultsInput {
     idsForHotel: (hotel: Hotel) => string[];
     // Active score deductions, subtracted from the final score
     deductions?: { hotel_id: string; percentage: number; reason: string }[];
+    // Department weightage. Defaults to CERTIFICATE_WEIGHTS. Real results always use the default.
+    weights?: { department: string; weight: number }[];
+    // Bonus points per passed bonus item, by department. Defaults to BONUS_RULES. Real results always use the default.
+    bonusRates?: { department: string; rate: number }[];
 }
 
 type SubmissionValue = { score: number | null; isNa: boolean };
 
 export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => {
+    const weights = input.weights ?? CERTIFICATE_WEIGHTS;
+    const bonusRules = input.bonusRates ?? BONUS_RULES;
+    const rateFor = (department: string) => bonusRules.find(r => r.department === department)?.rate ?? 0;
     const itemById = new Map<string, AuditItem>();
     input.items.forEach(item => itemById.set(String(item.id), item));
     const categoryNameById = new Map<string, string>();
@@ -141,6 +166,7 @@ export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => 
             // Scored items with points feed the audit score. Items in BONUS categories are not scored by points:
             // a passed item (score above 0) adds its department's bonus rate on top of the audit score.
             const categoryTotals = new Map<string, { earned: number; max: number }>();
+            const itemRows: AuditResultItem[] = [];
             const bonusCategories = new Map<string, { passed: number; failed: number }>();
             const bonusPassedByDepartment = new Map<string, number>();
             perItem.forEach((value, itemKey) => {
@@ -161,12 +187,14 @@ export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => 
                         stats.failed += 1;
                     }
                     bonusCategories.set(catKey, stats);
+                    itemRows.push({ itemId: itemKey, name: item.name, categoryId: catKey, departmentId: categoryDepartmentById.get(catKey) || '', isBonus: true, earned: 0, max: 0, passed: value.score > 0 });
                     return;
                 }
 
                 const maxPts = item.points ?? 5;
                 if (maxPts === 0) return;
                 const earned = value.score > 0 ? Math.min(value.score, maxPts) : 0;
+                itemRows.push({ itemId: itemKey, name: item.name, categoryId: catKey, departmentId: categoryDepartmentById.get(catKey) || '', isBonus: false, earned, max: maxPts, passed: value.score > 0 });
                 const totals = categoryTotals.get(catKey) ?? { earned: 0, max: 0 };
                 totals.earned += earned;
                 totals.max += maxPts;
@@ -195,11 +223,11 @@ export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => 
                 isBonus: true,
                 bonusStatus: stats.failed === 0 ? 'passed' : 'failed',
                 percentage: stats.failed === 0 ? 100 : 0,
-                bonusPoints: stats.passed * (bonusRuleForCategory(categoryNameById.get(catId) || '')?.rate ?? 0)
+                bonusPoints: stats.passed * rateFor(bonusRuleForCategory(categoryNameById.get(catId) || '')?.department ?? '')
             }));
             const categories = [...scoredCategories, ...bonusCategoryRows].sort((a, b) => a.name.localeCompare(b.name));
 
-            const bonusRows: AuditBonusRow[] = BONUS_RULES.map(rule => {
+            const bonusRows: AuditBonusRow[] = bonusRules.map(rule => {
                 const passed = bonusPassedByDepartment.get(rule.department) ?? 0;
                 return { label: rule.department, passed, rate: rule.rate, points: passed * rule.rate };
             });
@@ -217,9 +245,12 @@ export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => 
             const reducedScheme = reducedRule !== null;
             let weightedScore = 0;
             let hasPoints = false;
-            CERTIFICATE_WEIGHTS.forEach(def => {
+            // The raw maximum of a reduced scheme hotel is the weight that remains after its excluded department
+            let reducedRawMax = 0;
+            weights.forEach(def => {
                 // Reduced scheme hotels leave their excluded department out of the score entirely
                 if (reducedRule && def.department === reducedRule.excludedDepartment) return;
+                reducedRawMax += def.weight;
                 const department = input.departments.find(d => d.name === def.department);
                 const totals = department ? departmentTotals.get(String(department.id)) : undefined;
                 if (totals && totals.max > 0) {
@@ -228,11 +259,11 @@ export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => 
                 }
             });
             const basePercentage = hasPoints ? Math.round(weightedScore * 100) / 100 : null;
-            // Reduced scheme: the base is out of rawMax, so it is normalised to 100. Standard scheme: the base is already out of 100.
+            // Reduced scheme: the base is out of reducedRawMax, so it is normalised to 100. Standard scheme: the base is already out of 100.
             const normalisedPercentage = basePercentage === null
                 ? null
                 : reducedRule
-                    ? Math.round((weightedScore / reducedRule.rawMax) * 100 * 100) / 100
+                    ? Math.round((weightedScore / reducedRawMax) * 100 * 100) / 100
                     : basePercentage;
             const hotelDeductions = (input.deductions ?? []).filter(d => {
                 const key = String(d.hotel_id).trim().toLowerCase();
@@ -243,12 +274,8 @@ export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => 
             const percentage = normalisedPercentage === null
                 ? null
                 : Math.max(0, Math.min(finalMax, Math.round((normalisedPercentage + bonusTotal - deductionTotal) * 100) / 100));
-            // The pass test is before the bonus. Reduced scheme: normalised score less deductions, against AUDIT_PASS_THRESHOLD.
-            const passScore = normalisedPercentage === null
-                ? null
-                : reducedScheme
-                    ? Math.round((normalisedPercentage - deductionTotal) * 100) / 100
-                    : percentage;
+            // The pass test uses the final score (after bonus and deductions) against AUDIT_PASS_THRESHOLD, for every hotel.
+            const passScore = percentage;
             const passMark = AUDIT_PASS_THRESHOLD;
             const status: AuditStatus =
                 passScore === null ? 'not_audited' : passScore >= passMark ? 'passed' : 'failed';
@@ -265,15 +292,17 @@ export const computeAuditResults = (input: AuditResultsInput): AuditResult[] => 
                 basePercentage,
                 reducedScheme,
                 reducedExcludedDepartment: reducedRule?.excludedDepartment ?? null,
-                reducedRawMax: reducedRule?.rawMax ?? null,
+                reducedRawMax: reducedRule ? reducedRawMax : null,
                 normalisedPercentage,
                 bonusRows,
                 bonusTotal,
                 passMark,
+                passScore,
                 deductions: hotelDeductions.map(d => ({ percentage: Number(d.percentage), reason: d.reason })),
                 deductionTotal,
                 status,
-                categories
+                categories,
+                items: itemRows
             };
         });
 };

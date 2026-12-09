@@ -3,16 +3,20 @@ import { ArrowLeft, CheckCircle, Clock, ChevronRight, ChevronLeft, ChevronsLeft,
 import { supabase, HOTELS_URL, HOTELS_KEY } from '../lib/supabase';
 import { apiCache } from '../lib/cache';
 import { isExcludedHotel, withoutExcludedHotels } from '../lib/hotelExclusion';
-import { buildCertificateInput, downloadHotelCertificate, CERTIFICATE_WEIGHTS } from '../lib/certificate';
+import { buildCertificateInput, downloadHotelCertificate } from '../lib/certificate';
 import { downloadAuditExport, fetchAuditRecords } from '../lib/auditExport';
 import { BONUS_RULES, bonusRuleForCategory, bonusCategoryAppliesTo } from '../lib/bonusRules';
 import { createSubmissionSync } from '../lib/submissionSync';
 import { fetchMasterHotels } from '../lib/hotelsService';
 import { AUDIT_PASS_THRESHOLD, computeAuditResults, AuditResultsInput } from '../lib/auditResults';
+import { simulateCombined, currentSchemeTargets, currentWeights, currentBonusWeights } from '../lib/auditSimulation';
+import type { ScenarioState } from '../lib/auditSimulationStore';
+import { ScoringVersion, fetchScoringVersions, seedOriginalScoring } from '../lib/scoringVersionStore';
 import { AuditResultsView } from './admin/AuditResultsView';
 import { DeductionsView } from './admin/DeductionsView';
 import { PassFailDashboardView } from './admin/PassFailDashboardView';
 import { AuditSimulatorView } from './admin/AuditSimulatorView';
+import { AlternativeCertificateView } from './admin/AlternativeCertificateView';
 import { AuditDeduction, fetchActiveDeductions } from '../lib/deductions';
 import { ProgressReportView } from './admin/ProgressReportView';
 import { InspectionV2View } from './admin/InspectionV2View';
@@ -166,7 +170,7 @@ const getAlignedMainUrl = (rawUrl: string, key: string): string => {
 const MAIN_URL = getAlignedMainUrl(MAIN_URL_RAW, MAIN_KEY);
 
 export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { userProfile: any, onBack: () => void, onLogout: () => void }) {
-    const [subView, setSubView] = useState<'dashboard' | 'departments' | 'hotels' | 'batches' | 'categories' | 'items' | 'groups' | 'users' | 'access' | 'inspection' | 'inspection_v2' | 'auditor_assignment' | 'progress_report' | 'audit_results' | 'deductions' | 'pass_fail_dashboard' | 'audit_simulator'>('dashboard');
+    const [subView, setSubView] = useState<'dashboard' | 'departments' | 'hotels' | 'batches' | 'categories' | 'items' | 'groups' | 'users' | 'access' | 'inspection' | 'inspection_v2' | 'auditor_assignment' | 'progress_report' | 'audit_results' | 'deductions' | 'pass_fail_dashboard' | 'audit_simulator' | 'alternative_certificate'>('dashboard');
     const [progressRegionFilter, setProgressRegionFilter] = useState<string>('');
     const [progressCountryFilter, setProgressCountryFilter] = useState<string>('');
     const [progressBrandFilter, setProgressBrandFilter] = useState<string>('');
@@ -1232,7 +1236,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         }
     }, []);
     useEffect(() => {
-        if (subView === 'deductions' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator') {
+        if (subView === 'deductions' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator' || subView === 'alternative_certificate') {
             fetchDeductions();
         }
     }, [subView, fetchDeductions]);
@@ -1264,7 +1268,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
     }, [progressSync]);
 
     useEffect(() => {
-        if (subView !== 'inspection' && subView !== 'progress_report' && subView !== 'audit_results' && subView !== 'pass_fail_dashboard' && subView !== 'audit_simulator') return;
+        if (subView !== 'inspection' && subView !== 'progress_report' && subView !== 'audit_results' && subView !== 'pass_fail_dashboard' && subView !== 'audit_simulator' && subView !== 'alternative_certificate') return;
 
         // The progress report only needs the light progress columns; inspection still needs full rows
         const refreshSubmissions = subView === 'inspection' ? fetchAllSubmissions : fetchProgressSubmissions;
@@ -2189,7 +2193,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         if (subView === 'hotels' || subView === 'progress_report' || subView === 'inspection') {
             fetchFinalizedStatuses();
         }
-        if (subView === 'progress_report' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator') {
+        if (subView === 'progress_report' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator' || subView === 'alternative_certificate') {
             // Force refresh: the report must not use cached reference data (hotels, groups, items, categories)
             fetchHotelsFromSupabase(true);
             fetchDepartmentsFromSupabase();
@@ -2451,7 +2455,42 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         deductions,
         idsForHotel: hotel => Array.from(hotelAssociatedIdsMap.get(String(hotel.id)) ?? [])
     }), [includedHotels, items, catList, departments, progressSubmissions, deductions, hotelAssociatedIdsMap]);
-    const auditResults = useMemo(() => computeAuditResults(auditResultsInput), [auditResultsInput]);
+    // Live scoring: the active configuration (section maxima, department weights, bonus shares) drives the real results.
+    // With the original configuration this gives exactly the same results as computeAuditResults.
+    const [scoringVersions, setScoringVersions] = useState<ScoringVersion[]>([]);
+    const isAdminUser = userProfile?.access_level === 'admin';
+    const simulationInput = useMemo(() => ({ ...auditResultsInput, groups }), [auditResultsInput, groups]);
+    // The configuration in effect before any change, computed from the stored data
+    const originalScoring = useMemo<ScenarioState>(() => ({
+        maxima: currentSchemeTargets(simulationInput),
+        weights: currentWeights(),
+        bonusWeights: currentBonusWeights(simulationInput),
+    }), [simulationInput]);
+    const activeScoringVersion = scoringVersions.find(v => v.is_active) ?? null;
+    const activeScoring: ScenarioState = activeScoringVersion?.config ?? originalScoring;
+    const hasActiveScoring = activeScoringVersion !== null && activeScoringVersion.kind !== 'original';
+    const auditResults = useMemo(
+        () => (hasActiveScoring
+            ? simulateCombined(simulationInput, activeScoring.maxima, activeScoring.weights, activeScoring.bonusWeights)
+            : computeAuditResults(auditResultsInput)),
+        [hasActiveScoring, simulationInput, activeScoring, auditResultsInput]
+    );
+
+    // Loads the scoring history. The first time, the original configuration is stored as the active version.
+    const reloadScoring = useCallback(async () => {
+        if (!isAdminUser) return;
+        try {
+            let list = await fetchScoringVersions();
+            if (!list.some(v => v.is_active)) {
+                await seedOriginalScoring(originalScoring, userProfile ? (`${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim() || userProfile.email || 'Admin') : 'Admin');
+                list = await fetchScoringVersions();
+            }
+            setScoringVersions(list);
+        } catch (err) {
+            console.error('Could not load live audit scoring:', err);
+        }
+    }, [isAdminUser, originalScoring]);
+    useEffect(() => { reloadScoring(); }, [reloadScoring]);
 
     // Downloads the audit results as an Excel workbook, one tab per audit department, with every hotel and every audit record
     const [isExportingAuditResults, setIsExportingAuditResults] = useState(false);
@@ -2507,7 +2546,8 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                     deductions: result.deductions
                 },
                 result.categories,
-                departments
+                departments,
+                activeScoring.weights as Record<string, number>
             );
             await downloadHotelCertificate(input);
         } catch (err) {
@@ -5078,7 +5118,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                         </button>
                     )}
                     <h1 className="text-xl font-bold text-slate-900 tracking-tight ml-3">
-                        {subView === 'departments' ? 'Audit Departments' : subView === 'hotels' ? 'Master Hotel List' : subView === 'batches' ? 'Audit Batch' : subView === 'categories' ? 'Audit Category' : subView === 'items' ? 'Audit Items' : subView === 'groups' ? 'Audit Groups' : subView === 'users' ? 'User Management' : subView === 'inspection_v2' ? 'Audit Inspection v2' : subView === 'inspection' ? 'Audit Inspection (v1)' : subView === 'progress_report' ? 'Audit Progress Report' : subView === 'pass_fail_dashboard' ? 'Pass / Fail Dashboard' : subView === 'audit_simulator' ? 'Audit Score Simulator' : 'Admin Dashboard'}
+                        {subView === 'departments' ? 'Audit Departments' : subView === 'hotels' ? 'Master Hotel List' : subView === 'batches' ? 'Audit Batch' : subView === 'categories' ? 'Audit Category' : subView === 'items' ? 'Audit Items' : subView === 'groups' ? 'Audit Groups' : subView === 'users' ? 'User Management' : subView === 'inspection_v2' ? 'Audit Inspection v2' : subView === 'inspection' ? 'Audit Inspection (v1)' : subView === 'progress_report' ? 'Audit Progress Report' : subView === 'pass_fail_dashboard' ? 'Pass / Fail Dashboard' : subView === 'audit_simulator' ? 'Audit Score Simulator' : subView === 'alternative_certificate' ? 'Alternative Certificate' : 'Admin Dashboard'}
                     </h1>
                 </div>
                 <div className="flex items-center gap-3">
@@ -5364,6 +5404,17 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                             groups={groups}
                             liveResults={auditResults}
                             adminName={userProfile ? (`${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim() || userProfile.email || 'Admin') : 'Admin'}
+                            onBackToDashboard={() => { setSubView('dashboard'); setSearchQuery(''); }}
+                            activeScoring={activeScoring}
+                            scoringVersions={scoringVersions}
+                            onScoringChanged={reloadScoring}
+                        />
+                    ) : null
+                ) : subView === 'alternative_certificate' ? (
+                    userProfile?.access_level === 'admin' ? (
+                        <AlternativeCertificateView
+                            auditInput={auditResultsInput}
+                            liveResults={auditResults}
                             onBackToDashboard={() => { setSubView('dashboard'); setSearchQuery(''); }}
                         />
                     ) : null

@@ -1,5 +1,7 @@
 import type { AuditCategory, AuditGroup, AuditItem, Department } from '../types';
-import { AuditResult, AuditResultsInput, computeAuditResults } from './auditResults';
+import { AUDIT_PASS_THRESHOLD, AuditResult, AuditResultsInput, computeAuditResults } from './auditResults';
+import { CERTIFICATE_WEIGHTS } from './certificate';
+import { BONUS_RULES, bonusRuleForCategory } from './bonusRules';
 
 // Audit score simulation (what-if). The admin sets new maximum points for each section, per scheme:
 // - Digital Marketing: per brand (Swiss-Belhotel, Zest)
@@ -80,8 +82,8 @@ export interface HotelComparison {
     code: string;
     brand: BrandKey;
     facility: FacilityKey | null;
-    before: { status: 'passed' | 'failed' | 'not_audited'; percentage: number | null };
-    after: { status: 'passed' | 'failed' | 'not_audited'; percentage: number | null };
+    before: { status: 'passed' | 'failed' | 'not_audited'; percentage: number | null; passScore?: number | null };
+    after: { status: 'passed' | 'failed' | 'not_audited'; percentage: number | null; passScore?: number | null };
     // Hotels that change pass/fail status between the current and the simulated result
     flip: 'failed_to_passed' | 'passed_to_failed' | null;
 }
@@ -216,7 +218,11 @@ export const buildComboScenario = (input: SimulationInput, brand: BrandKey, faci
 };
 
 // Recalculates every hotel under its brand and facility scheme, with the same rules as the real Audit Results.
-export const simulateScheme = (input: SimulationInput, targets: SchemeTargets): AuditResult[] => {
+export const simulateScheme = (
+    input: SimulationInput,
+    targets: SchemeTargets,
+    weighting: Pick<AuditResultsInput, 'weights' | 'bonusRates'> = {}
+): AuditResult[] => {
     const results: AuditResult[] = [];
     BRAND_KEYS.forEach(brand => {
         FACILITY_KEYS.forEach(facility => {
@@ -224,10 +230,25 @@ export const simulateScheme = (input: SimulationInput, targets: SchemeTargets): 
             const hotels = input.hotels.filter(h => brandOfHotel(h) === brand && (facilityOf(h, input.groups) ?? 'spa') === facility);
             if (hotels.length === 0) return;
             const scenario = buildComboScenario(input, brand, facility, targets);
-            results.push(...computeAuditResults({ ...input, hotels, items: scenario.items, submissions: scenario.submissions }));
+            results.push(...computeAuditResults({ ...input, ...weighting, hotels, items: scenario.items, submissions: scenario.submissions }));
         });
     });
     return results;
+};
+
+// Section maxima and department weightage calculated together: one scenario, one result.
+// Maxima change each section's weight inside a department; the department weights and bonus rates then score the result.
+export const simulateCombined = (
+    input: SimulationInput,
+    targets: SchemeTargets,
+    weights: WeightSet,
+    bonusWeights: BonusWeightSet
+): AuditResult[] => {
+    const bonusRates = bonusRatesFromWeights(bonusWeights, input);
+    return simulateScheme(input, targets, {
+        weights: WEIGHT_DEPARTMENTS.map(d => ({ department: d, weight: Number(weights[d]) || 0 })),
+        bonusRates: BONUS_DEPARTMENTS.map(d => ({ department: d, rate: bonusRates[d] ?? 0 })),
+    });
 };
 
 // Number of hotels under each scheme (brand for Digital Marketing, facility for CRM & Loyalty)
@@ -274,12 +295,37 @@ export const compareResults = (
             code: b.code,
             brand: brandOfHotel({ brandClass: b.brand }),
             facility: facilityById.get(b.hotelId) ?? null,
-            before: { status: b.status, percentage: b.percentage },
-            after: { status: a.status, percentage: a.percentage },
+            before: { status: b.status, percentage: b.percentage, passScore: b.passScore },
+            after: { status: a.status, percentage: a.percentage, passScore: a.passScore },
             flip,
         });
     });
     return rows.sort((x, y) => x.name.localeCompare(y.name));
+};
+
+// The score the pass test uses for one side of a comparison: the final percentage (after bonus and deductions)
+export const passBasisOf = (side: { percentage: number | null; passScore?: number | null }): number | null => side.percentage;
+
+// Re-applies the current pass rule to rows saved in an older snapshot. Final scores are kept as saved;
+// only status, passScore and flip are recomputed, so a saved scenario always follows today's pass mark.
+export const restatusRows = (rows: HotelComparison[]): HotelComparison[] => {
+    const restatus = (side: HotelComparison['before']): HotelComparison['before'] => {
+        if (side.status === 'not_audited' || side.percentage === null) return side;
+        return {
+            status: side.percentage >= AUDIT_PASS_THRESHOLD ? 'passed' : 'failed',
+            percentage: side.percentage,
+            passScore: side.percentage,
+        };
+    };
+    return rows.map(row => {
+        const before = restatus(row.before);
+        const after = restatus(row.after);
+        const flip: HotelComparison['flip'] =
+            before.status === 'failed' && after.status === 'passed' ? 'failed_to_passed'
+            : before.status === 'passed' && after.status === 'failed' ? 'passed_to_failed'
+            : null;
+        return { ...row, before, after, flip };
+    });
 };
 
 export const comparisonTotals = (rows: HotelComparison[]): ComparisonTotals => {
@@ -316,3 +362,122 @@ export const percentageStats = (rows: HotelComparison[], side: 'before' | 'after
         max: Math.max(...values),
     };
 };
+
+// ---- Department weightage simulation ----
+// Each department's weight in the overall score. Weights are decimals and must total 100.
+export type WeightSet = Record<string, number>;
+export const WEIGHT_TOTAL = 100;
+export const WEIGHT_DEPARTMENTS: string[] = CERTIFICATE_WEIGHTS.map(w => w.department);
+
+export const currentWeights = (): WeightSet =>
+    Object.fromEntries(CERTIFICATE_WEIGHTS.map(w => [w.department, w.weight])) as WeightSet;
+
+export const weightTotal = (weights: WeightSet): number =>
+    Math.round(WEIGHT_DEPARTMENTS.reduce((sum, d) => sum + (Number(weights[d]) || 0), 0) * 100) / 100;
+
+export const weightsAreValid = (weights: WeightSet): boolean =>
+    WEIGHT_DEPARTMENTS.every(d => Number.isFinite(Number(weights[d])) && Number(weights[d]) >= 0) &&
+    Math.abs(weightTotal(weights) - WEIGHT_TOTAL) < 1e-6;
+
+// ---- Bonus weightage ----
+// The bonus pool is the total bonus available today (the sum of each department's maximum). Each department's bonus weightage is its
+// share of the pool, and the shares total 100. Maximum bonus = share × pool ÷ 100. Points per passed item = maximum ÷ the department's item count.
+export type BonusWeightSet = Record<string, number>;
+export type BonusRateSet = Record<string, number>;
+export const BONUS_DEPARTMENTS: string[] = BONUS_RULES.map(r => r.department);
+
+// Bonus items per department. A hotel takes one bonus category per department (Swiss or Zest Digital Marketing), so the count is the largest category.
+export const bonusItemCounts = (input: SimulationInput): Record<string, number> => {
+    const perCategory = new Map<string, number>();
+    input.items.forEach(item => {
+        const key = String(item.categoryId);
+        perCategory.set(key, (perCategory.get(key) ?? 0) + 1);
+    });
+    const counts: Record<string, number> = Object.fromEntries(BONUS_DEPARTMENTS.map(d => [d, 0]));
+    input.categories.forEach(c => {
+        const rule = bonusRuleForCategory(String(c.name ?? ''));
+        if (!rule) return;
+        counts[rule.department] = Math.max(counts[rule.department] ?? 0, perCategory.get(String(c.id)) ?? 0);
+    });
+    return counts;
+};
+
+// Today's maximum bonus per department: points per item times its items
+export const currentBonusMaxima = (input: SimulationInput): Record<string, number> => {
+    const counts = bonusItemCounts(input);
+    return Object.fromEntries(BONUS_RULES.map(r => [r.department, r.rate * (counts[r.department] ?? 0)]));
+};
+
+export const bonusPool = (input: SimulationInput): number =>
+    Math.round(Object.values(currentBonusMaxima(input)).reduce((sum, v) => sum + v, 0) * 100) / 100;
+
+export const currentBonusWeights = (input: SimulationInput): BonusWeightSet => {
+    const max = currentBonusMaxima(input);
+    const pool = bonusPool(input);
+    return Object.fromEntries(BONUS_DEPARTMENTS.map(d => [d, pool > 0 ? Math.round((max[d] / pool) * 100 * 100) / 100 : 0])) as BonusWeightSet;
+};
+
+export const bonusWeightTotal = (weights: BonusWeightSet): number =>
+    Math.round(BONUS_DEPARTMENTS.reduce((sum, d) => sum + (Number(weights[d]) || 0), 0) * 100) / 100;
+
+export const bonusWeightsAreValid = (weights: BonusWeightSet): boolean =>
+    BONUS_DEPARTMENTS.every(d => Number.isFinite(Number(weights[d])) && Number(weights[d]) >= 0) &&
+    Math.abs(bonusWeightTotal(weights) - WEIGHT_TOTAL) < 1e-6;
+
+// Maximum bonus (percentage points) per department for a set of bonus weightages
+export const bonusMaxima = (weights: BonusWeightSet, input: SimulationInput): Record<string, number> => {
+    const pool = bonusPool(input);
+    return Object.fromEntries(BONUS_DEPARTMENTS.map(d => [d, Math.round(((Number(weights[d]) || 0) * pool / WEIGHT_TOTAL) * 100) / 100]));
+};
+
+// Points per passed bonus item for a set of bonus weightages. A department with no items has no points.
+export const bonusRatesFromWeights = (weights: BonusWeightSet, input: SimulationInput): BonusRateSet => {
+    const max = bonusMaxima(weights, input);
+    const counts = bonusItemCounts(input);
+    return Object.fromEntries(BONUS_DEPARTMENTS.map(d => [d, (counts[d] ?? 0) > 0 ? max[d] / counts[d] : 0])) as BonusRateSet;
+};
+
+export const scaleBonusWeightsTo100 = (weights: BonusWeightSet): BonusWeightSet => {
+    const total = bonusWeightTotal(weights);
+    const out: BonusWeightSet = {};
+    if (total <= 0) { BONUS_DEPARTMENTS.forEach(d => { out[d] = Number(weights[d]) || 0; }); return out; }
+    BONUS_DEPARTMENTS.forEach(d => { out[d] = Math.round(((Number(weights[d]) || 0) * WEIGHT_TOTAL / total) * 100) / 100; });
+    const diff = Math.round((WEIGHT_TOTAL - bonusWeightTotal(out)) * 100) / 100;
+    const largest = BONUS_DEPARTMENTS.reduce((a, b) => ((Number(weights[b]) || 0) > (Number(weights[a]) || 0) ? b : a));
+    out[largest] = Math.round((out[largest] + diff) * 100) / 100;
+    return out;
+};
+
+// Recalculates every audited hotel with the given department weights and bonus weightages. Submissions and department percentages do not change.
+export const simulateWeights = (input: SimulationInput, weights: WeightSet, bonusWeights: BonusWeightSet = currentBonusWeights(input)): AuditResult[] =>
+    computeAuditResults({
+        ...input,
+        weights: WEIGHT_DEPARTMENTS.map(d => ({ department: d, weight: Number(weights[d]) || 0 })),
+        bonusRates: BONUS_DEPARTMENTS.map(d => ({ department: d, rate: bonusRatesFromWeights(bonusWeights, input)[d] ?? 0 })),
+    });
+
+// Rescales the weights so they total 100, to two decimals. The rounding difference goes to the largest weight.
+export const scaleWeightsTo100 = (weights: WeightSet): WeightSet => {
+    const total = weightTotal(weights);
+    const out: WeightSet = {};
+    if (total <= 0) { WEIGHT_DEPARTMENTS.forEach(d => { out[d] = Number(weights[d]) || 0; }); return out; }
+    WEIGHT_DEPARTMENTS.forEach(d => { out[d] = Math.round(((Number(weights[d]) || 0) * WEIGHT_TOTAL / total) * 100) / 100; });
+    const diff = Math.round((WEIGHT_TOTAL - weightTotal(out)) * 100) / 100;
+    const largest = WEIGHT_DEPARTMENTS.reduce((a, b) => ((Number(weights[b]) || 0) > (Number(weights[a]) || 0) ? b : a));
+    out[largest] = Math.round((out[largest] + diff) * 100) / 100;
+    return out;
+};
+
+// A hotel's percentage in each weighted department, from its non-bonus categories. Null for a department left out of its score.
+export const departmentPercentages = (result: AuditResult, departments: Department[]): Record<string, number | null> => {
+    const out: Record<string, number | null> = {};
+    WEIGHT_DEPARTMENTS.forEach(name => {
+        const dept = departments.find(d => d.name === name);
+        const rows = result.categories.filter(c => !c.isBonus && dept && String(c.departmentId) === String(dept.id));
+        const max = rows.reduce((sum, c) => sum + c.max, 0);
+        const earned = rows.reduce((sum, c) => sum + c.earned, 0);
+        out[name] = result.reducedExcludedDepartment === name || max <= 0 ? null : Math.round((earned / max) * 10000) / 100;
+    });
+    return out;
+};
+
