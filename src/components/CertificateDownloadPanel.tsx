@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, FileText, Loader2 } from 'lucide-react';
 import { downloadHotelCertificate, type CertificateInput } from '../lib/certificate';
-import { fetchOwnCertificates, type CertificateAccessRow } from '../lib/certificateAccessStore';
+import { fetchOwnCertificates, recordCertificateDownload, type CertificateAccessRow } from '../lib/certificateAccessStore';
 import { fetchMasterHotels } from '../lib/hotelsService';
 import { apiCache } from '../lib/cache';
 
@@ -57,11 +57,24 @@ export const CertificateDownloadPanel: React.FC<{ userProfile?: any; onGrantedCh
 
     if (rows.length === 0) return null;
 
+    // Who downloaded: the signed-in user's name, as shown elsewhere in the app
+    const downloaderName = userProfile
+        ? (`${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim() || userProfile.display_name || userProfile.email || null)
+        : null;
+
     const download = async (row: CertificateAccessRow) => {
         setDownloadingHotelId(row.hotel_id);
         setError(null);
         try {
             await downloadHotelCertificate(row.certificate_data as CertificateInput);
+            // Recorded in the background after the file is built. Not awaited, so a logging failure never blocks the download.
+            void recordCertificateDownload({
+                hotelId: row.hotel_id,
+                hotelCode: row.hotel_code,
+                hotelName: row.hotel_name,
+                userName: downloaderName,
+                kind: (row.certificate_data as CertificateInput).status === 'failed' ? 'scoresheet' : 'certificate',
+            });
         } catch (err) {
             console.error('Error creating certificate:', err);
             setError('Could not create the certificate. Please try again.');

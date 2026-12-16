@@ -1,8 +1,8 @@
 import React from 'react';
-import { ArrowLeft, AlertCircle, ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeft, ChevronsRight, Download, FileText, Loader2, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, AlertCircle, ArrowUpDown, FileCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeft, ChevronsRight, Download, FileText, Loader2, RefreshCw, Search } from 'lucide-react';
 import { AuditItem, AuditCategory, Department } from '../../types';
 import { AUDIT_PASS_THRESHOLD, AuditResult } from '../../lib/auditResults';
-import type { CertificateAccessRow } from '../../lib/certificateAccessStore';
+import type { CertificateAccessRow, CertificateDownloadSummary } from '../../lib/certificateAccessStore';
 
 const formatAccessDate = (iso: string | null): string => (iso ? new Date(iso).toLocaleString() : '—');
 
@@ -40,6 +40,8 @@ export interface AuditResultsViewProps {
     certificateAccess: Map<string, CertificateAccessRow>;
     // Granted hotels whose frozen certificate no longer matches current results
     staleCertificateIds: Set<string>;
+    // Hotel certificate downloads by hotel id (first, last, count, who)
+    certificateDownloads: Map<string, CertificateDownloadSummary>;
     isCertificateAccessBusy: boolean;
     onGrantCertificateAccess: (hotelIds: string[]) => Promise<void> | void;
     onRecalculateCertificateAccess: (hotelIds: string[]) => Promise<void> | void;
@@ -56,7 +58,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
         collapsedAuditDepartments, setCollapsedAuditDepartments,
         progressDataLoaded, progressDataLoading, progressDataError, fetchProgressSubmissions,
         handleDownloadCertificate, handleExportAuditResults, isExportingAuditResults, onBackToReport,
-        certificateAccess, staleCertificateIds, isCertificateAccessBusy, onGrantCertificateAccess, onRecalculateCertificateAccess, onRevokeCertificateAccess
+        certificateAccess, staleCertificateIds, certificateDownloads, isCertificateAccessBusy, onGrantCertificateAccess, onRecalculateCertificateAccess, onRevokeCertificateAccess
     } = props;
     const EXPORT_DEPARTMENTS = ['Branding & Marketing', 'Digital Marketing', 'Online Reputation', 'CRM & Loyalty'];
     const [isExportDialogOpen, setIsExportDialogOpen] = React.useState(false);
@@ -76,18 +78,18 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
             return (
                 <span
                     title={`Out of date: current results differ from the certificate frozen ${formatAccessDate(row.granted_at)}. Recalculate to update it.${recalculated}`}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-black uppercase tracking-wider whitespace-nowrap"
+                    className="inline-flex text-amber-600"
                 >
-                    <AlertCircle size={10} /> Out of date
+                    <AlertCircle size={16} aria-label="Out of date" />
                 </span>
             );
         }
         return (
             <span
-                title={`Granted ${formatAccessDate(row.granted_at)} · scoring: ${row.scoring_version ?? '—'}${recalculated}`}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-black uppercase tracking-wider whitespace-nowrap"
+                title={`Download access on · granted ${formatAccessDate(row.granted_at)} · scoring: ${row.scoring_version ?? '—'}${recalculated}`}
+                className="inline-flex text-emerald-600"
             >
-                <Check size={10} /> Access on
+                <FileCheck size={16} aria-label="Download access on" />
             </span>
         );
     };
@@ -109,7 +111,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
         { name: 'Online Reputation', label: 'Online Reputation (%)' },
         { name: 'CRM & Loyalty', label: 'CRM & Loyalty (%)' },
     ];
-    const HEAD_CLASS = 'px-6 py-3 text-[10px] font-black uppercase tracking-widest text-slate-500';
+    const HEAD_CLASS = 'px-3 py-2 text-[11px] font-semibold text-slate-500 text-left';
     const departmentScore = (r: AuditResult, departmentName: string): number | null => {
         const department = props.departments.find(d => d.name === departmentName);
         if (!department) return null;
@@ -122,11 +124,11 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
         r.bonusRows.find(row => row.label === departmentName)?.points ?? 0;
 
     const renderSortHeader = (field: AuditSortField, label: string, alignRight: boolean, rowSpan?: number) => (
-        <th rowSpan={rowSpan} className={`px-6 py-3 ${alignRight ? 'text-right' : ''}`}>
+        <th rowSpan={rowSpan} className={`px-2 py-2 ${alignRight ? 'text-right' : ''}`}>
             <button
                 type="button"
                 onClick={() => toggleSort(field)}
-                className={`inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-slate-800 ${alignRight ? 'justify-end w-full' : ''}`}
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 ${alignRight ? 'justify-end w-full' : ''}`}
             >
                 <span>{label}</span>
                 {sortField === field
@@ -140,23 +142,23 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                     (() => {
                         const statusBadge = (status: 'passed' | 'failed' | 'not_audited') => {
                             if (status === 'passed') {
-                                return <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase tracking-wider">Passed</span>;
+                                return <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">Passed</span>;
                             }
                             if (status === 'failed') {
-                                return <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-black uppercase tracking-wider">Failed</span>;
+                                return <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">Failed</span>;
                             }
-                            return <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[10px] font-black uppercase tracking-wider">Not Audited</span>;
+                            return <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-slate-50 text-slate-600 border border-slate-200 text-[11px] font-bold">Not audited</span>;
                         };
 
                         const selectedResult = selectedAuditResultId ? auditResults.find(r => r.hotelId === selectedAuditResultId) : undefined;
 
                         if (selectedResult) {
                             return (
-                                <div className="space-y-6 animate-fadeIn">
+                                <div className="space-y-6 animate-fadeIn motion-reduce:animate-none">
                                     <div>
                                         <button
                                             onClick={() => setSelectedAuditResultId(null)}
-                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50/50 hover:bg-indigo-100/60 px-3.5 py-1.5 rounded-full border border-indigo-100/50 mb-3 hover:shadow-sm active:scale-95 transition-all outline-none"
+                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50/50 hover:bg-indigo-100/60 px-3.5 py-1.5 rounded-full border border-indigo-100/50 mb-3 hover:shadow-sm active:scale-95 transition-[background-color,border-color,color,transform,opacity] outline-none"
                                         >
                                             <ArrowLeft size={12} /> Back to Audit Results
                                         </button>
@@ -166,7 +168,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
 
                                     <div className="bg-white p-6 rounded-[20px] border border-slate-150/80 shadow-sm flex flex-wrap items-center justify-between gap-4">
                                         <div>
-                                            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Overall result</p>
+                                            <p className="text-[11px] font-semibold text-slate-400">Overall result</p>
                                             <div className="mt-2 flex items-center gap-3">
                                                 {statusBadge(selectedResult.status)}
                                                 <span className="text-2xl font-black text-slate-900">{selectedResult.percentage !== null ? `${selectedResult.percentage}%` : '—'}</span>
@@ -191,7 +193,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                 onClick={() => handleDownloadCertificate(selectedResult)}
                                                 disabled={selectedResult.status === 'not_audited'}
                                                 title={selectedResult.status === 'not_audited' ? 'Available once the hotel has audited items' : 'Download the brand excellence certificate'}
-                                                className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
+                                                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-[background-color,border-color,color,transform,opacity] disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
                                             >
                                                 <FileText size={11} />
                                                 <span>Download Certificate</span>
@@ -206,7 +208,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                         return (
                                             <div className="bg-white p-5 rounded-[20px] border border-slate-150/80 shadow-sm flex flex-wrap items-center justify-between gap-4">
                                                 <div>
-                                                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Hotel download access</p>
+                                                    <p className="text-[11px] font-semibold text-slate-400">Hotel download access</p>
                                                     <p className="mt-1 text-sm font-bold text-slate-700">
                                                         {granted
                                                             ? `Granted ${formatAccessDate(access?.granted_at ?? null)}. The certificate is frozen with scoring "${access?.scoring_version ?? '—'}".${access?.recalculated_at ? ` Recalculated ${formatAccessDate(access.recalculated_at)}.` : ''}`
@@ -223,14 +225,14 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                                 onClick={() => onRecalculateCertificateAccess([selectedResult.hotelId])}
                                                                 disabled={busy}
                                                                 title="Recalculate the frozen certificate from current data"
-                                                                className="text-[10px] font-black uppercase tracking-widest text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                                                className="text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-[background-color,border-color,color,transform,opacity] disabled:opacity-40 disabled:cursor-not-allowed"
                                                             >
                                                                 Recalculate
                                                             </button>
                                                             <button
                                                                 onClick={() => onRevokeCertificateAccess([selectedResult.hotelId])}
                                                                 disabled={busy}
-                                                                className="text-[10px] font-black uppercase tracking-widest text-rose-700 hover:text-rose-900 bg-white hover:bg-rose-50 px-3.5 py-2 rounded-xl border border-rose-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                                                className="text-[11px] font-semibold text-rose-700 hover:text-rose-900 bg-white hover:bg-rose-50 px-3.5 py-2 rounded-xl border border-rose-200/60 active:scale-95 transition-[background-color,border-color,color,transform,opacity] disabled:opacity-40 disabled:cursor-not-allowed"
                                                             >
                                                                 Remove access
                                                             </button>
@@ -240,12 +242,44 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                             onClick={() => onGrantCertificateAccess([selectedResult.hotelId])}
                                                             disabled={busy || selectedResult.status === 'not_audited'}
                                                             title={selectedResult.status === 'not_audited' ? 'Available once the hotel has audited items' : 'Freeze the official certificate and allow the hotel to download it'}
-                                                            className="text-[10px] font-black uppercase tracking-widest text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                                            className="text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-[background-color,border-color,color,transform,opacity] disabled:opacity-40 disabled:cursor-not-allowed"
                                                         >
                                                             Allow download
                                                         </button>
                                                     )}
                                                 </div>
+                                            </div>
+                                        );
+                                    })()}
+
+                                    {(() => {
+                                        const history = certificateDownloads.get(selectedResult.hotelId);
+                                        return (
+                                            <div className="bg-white p-5 rounded-[20px] border border-slate-150/80 shadow-sm">
+                                                <p className="text-[11px] font-semibold text-slate-400">Download history</p>
+                                                {!history ? (
+                                                    <p className="mt-2 text-sm font-bold text-slate-500">No downloads yet.</p>
+                                                ) : (
+                                                    <>
+                                                        <p className="mt-2 text-sm font-bold text-slate-700">
+                                                            {history.count} download{history.count === 1 ? '' : 's'}</p>
+                                                        <p className="text-xs font-semibold text-slate-500">First: {formatAccessDate(history.first?.downloaded_at ?? null)}</p>
+                                                        <p className="text-xs font-semibold text-slate-500">Last: {formatAccessDate(history.last?.downloaded_at ?? null)}
+                                                        </p>
+                                                        <ul className="mt-3 divide-y divide-slate-100">
+                                                            {history.entries.slice(0, 50).map(entry => (
+                                                                <li key={entry.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                                    <span className="font-bold text-slate-800">{entry.user_name || 'Unknown user'}</span>
+                                                                    <span className="text-slate-500">{entry.kind === 'scoresheet' ? 'Scoresheet' : 'Certificate'}</span>
+                                                                    <span className="font-semibold text-slate-500 tabular-nums">{formatAccessDate(entry.downloaded_at)}</span>
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                        {history.entries.length > 50 && (
+                                                            <p className="mt-2 text-xs text-slate-400">Showing the latest 50 of {history.entries.length}.</p>
+                                                        )}
+                                                    </>
+                                                )}
                                             </div>
                                         );
                                     })()}
@@ -283,13 +317,13 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                 <div className="flex items-center justify-end gap-2">
                                                     <button
                                                         onClick={() => setAllGroups(false)}
-                                                        className="text-[10px] font-black uppercase tracking-widest text-indigo-600 hover:text-indigo-800 bg-indigo-50/60 hover:bg-indigo-100/70 px-3 py-1.5 rounded-lg border border-indigo-100/60 transition-all active:scale-95"
+                                                        className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50/60 hover:bg-indigo-100/70 px-3 py-1.5 rounded-lg border border-indigo-100/60 transition-[background-color,border-color,color,transform,opacity] active:scale-95"
                                                     >
                                                         Expand all
                                                     </button>
                                                     <button
                                                         onClick={() => setAllGroups(true)}
-                                                        className="text-[10px] font-black uppercase tracking-widest text-slate-600 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200/60 transition-all active:scale-95"
+                                                        className="text-[11px] font-semibold text-slate-600 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200/60 transition-[background-color,border-color,color,transform,opacity] active:scale-95"
                                                     >
                                                         Collapse all
                                                     </button>
@@ -341,7 +375,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                                             </div>
                                                                             <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
                                                                                 <div
-                                                                                    className={`h-full rounded-full transition-all duration-500 ${(cat.isBonus ? cat.bonusStatus === 'passed' : cat.percentage >= AUDIT_PASS_THRESHOLD) ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                                                                                    className={`h-full rounded-full transition-[background-color,border-color,color,transform,opacity] duration-500 ${(cat.isBonus ? cat.bonusStatus === 'passed' : cat.percentage >= AUDIT_PASS_THRESHOLD) ? 'bg-emerald-500' : 'bg-rose-500'}`}
                                                                                     style={{ width: `${cat.isBonus ? 100 : cat.percentage}%` }}
                                                                                 />
                                                                             </div>
@@ -364,11 +398,11 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                         if (!progressDataLoaded || (!referenceDataReady && isSupabaseLoading)) {
                             const failed = !!progressDataError && !progressDataLoaded;
                             return (
-                                <div className="space-y-6 animate-fadeIn">
+                                <div className="space-y-6 animate-fadeIn motion-reduce:animate-none">
                                     <div>
                                         <button
                                             onClick={() => { onBackToReport(); }}
-                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50/50 hover:bg-indigo-100/60 px-3.5 py-1.5 rounded-full border border-indigo-100/50 mb-3 hover:shadow-sm active:scale-95 transition-all outline-none"
+                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50/50 hover:bg-indigo-100/60 px-3.5 py-1.5 rounded-full border border-indigo-100/50 mb-3 hover:shadow-sm active:scale-95 transition-[background-color,border-color,color,transform,opacity] outline-none"
                                         >
                                             <ArrowLeft size={12} /> Back to Audit Report & Inspection
                                         </button>
@@ -382,7 +416,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                 <p className="text-xs text-slate-500 max-w-md">{progressDataError}</p>
                                                 <button
                                                     onClick={() => fetchProgressSubmissions(true)}
-                                                    className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-4 py-2 rounded-full shadow-sm active:scale-95 transition-all"
+                                                    className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-4 py-2 rounded-full shadow-sm active:scale-95 transition-[background-color,border-color,color,transform,opacity]"
                                                 >
                                                     <RefreshCw size={12} /> Try again
                                                 </button>
@@ -400,8 +434,9 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                         }
 
                         const query = auditResultsSearch.trim().toLowerCase();
+                        // Hotels with Not audited status are not listed
                         const filtered = auditResults.filter(r =>
-                            !query || r.name.toLowerCase().includes(query) || r.code.toLowerCase().includes(query)
+                            r.status !== 'not_audited' && (!query || r.name.toLowerCase().includes(query) || r.code.toLowerCase().includes(query))
                         );
                         const sorted = [...filtered].sort(compareAuditResults(sortField, sortDirection));
                         const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
@@ -430,11 +465,11 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                         };
 
                         return (
-                            <div className="space-y-6 animate-fadeIn">
+                            <div className="space-y-6 animate-fadeIn motion-reduce:animate-none">
                                 <div>
                                     <button
                                         onClick={() => { onBackToReport(); }}
-                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50/50 hover:bg-indigo-100/60 px-3.5 py-1.5 rounded-full border border-indigo-100/50 mb-3 hover:shadow-sm active:scale-95 transition-all outline-none"
+                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 bg-indigo-50/50 hover:bg-indigo-100/60 px-3.5 py-1.5 rounded-full border border-indigo-100/50 mb-3 hover:shadow-sm active:scale-95 transition-[background-color,border-color,color,transform,opacity] outline-none"
                                     >
                                         <ArrowLeft size={12} /> Back to Audit Report & Inspection
                                     </button>
@@ -494,7 +529,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                     <p className="text-xs text-slate-500 mt-1">
                                         A hotel passes at {AUDIT_PASS_THRESHOLD}% or more across its audited items. Click a hotel to see the percentage for each category.
                                         {progressDataLoading && (
-                                            <span className="ml-2 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-indigo-600">
+                                            <span className="ml-2 inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600">
                                                 <Loader2 size={10} className="animate-spin" /> Syncing…
                                             </span>
                                         )}
@@ -503,15 +538,15 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
 
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                     <div className="bg-white p-5 rounded-[20px] border border-emerald-200/70 shadow-sm">
-                                        <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Passed</p>
+                                        <p className="text-[11px] font-semibold text-emerald-600">Passed</p>
                                         <p className="text-3xl font-black text-slate-900 mt-1">{counts.passed}</p>
                                     </div>
                                     <div className="bg-white p-5 rounded-[20px] border border-rose-200/70 shadow-sm">
-                                        <p className="text-[10px] font-black uppercase tracking-widest text-rose-600">Failed</p>
+                                        <p className="text-[11px] font-semibold text-rose-600">Failed</p>
                                         <p className="text-3xl font-black text-slate-900 mt-1">{counts.failed}</p>
                                     </div>
                                     <div className="bg-white p-5 rounded-[20px] border border-slate-200/70 shadow-sm">
-                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Not Audited</p>
+                                        <p className="text-[11px] font-semibold text-slate-500">Not Audited</p>
                                         <p className="text-3xl font-black text-slate-900 mt-1">{counts.not_audited}</p>
                                     </div>
                                 </div>
@@ -527,14 +562,14 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                     />
                                 </div>
 
-                                <div className="bg-white rounded-[20px] border border-slate-150/80 shadow-sm overflow-hidden">
+                                <div className="bg-white rounded-[20px] border border-slate-150/80 shadow-sm overflow-x-auto">
                                     <div className="flex flex-wrap items-center gap-3 px-6 py-3 border-b border-slate-100 bg-slate-50/50">
-                                        <span className="text-xs font-bold text-slate-600">Download access: {grantedInView.length} of {auditedSorted.length} audited hotels in view</span>
+                                        <span className="text-[10px] font-bold text-slate-600">Download access: {grantedInView.length} of {auditedSorted.length} audited hotels in view</span>
                                         <button
                                             onClick={toggleCertAll}
                                             disabled={auditedSorted.length === 0 || isCertificateAccessBusy}
                                             title={allAuditedGranted ? 'Remove download access for every audited hotel in view' : 'Allow download for every audited hotel in view. Each certificate is frozen at this moment.'}
-                                            className="text-[10px] font-black uppercase tracking-widest text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                            className="text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-2.5 py-1.5 rounded-lg border border-indigo-200/60 active:scale-95 transition-[background-color,border-color,color,transform,opacity] disabled:opacity-40 disabled:cursor-not-allowed"
                                         >
                                             {allAuditedGranted ? 'Remove all in view' : `Allow all in view (${notGrantedInView.length})`}
                                         </button>
@@ -542,7 +577,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                             onClick={() => onRecalculateCertificateAccess(grantedInView)}
                                             disabled={isCertificateAccessBusy || grantedInView.length === 0}
                                             title="Recalculate the frozen certificates of granted hotels in view from current data"
-                                            className="text-[10px] font-black uppercase tracking-widest text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 px-3 py-2 rounded-xl border border-slate-200 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                            className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 px-2.5 py-1.5 rounded-lg border border-slate-200 active:scale-95 transition-[background-color,border-color,color,transform,opacity] disabled:opacity-40 disabled:cursor-not-allowed"
                                         >
                                             Recalculate granted ({grantedInView.length})
                                         </button>
@@ -550,13 +585,34 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                             onClick={() => onRecalculateCertificateAccess(staleInView)}
                                             disabled={isCertificateAccessBusy || staleInView.length === 0}
                                             title="Recalculate only the granted certificates that no longer match current results"
-                                            className="text-[10px] font-black uppercase tracking-widest text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100/80 px-3 py-2 rounded-xl border border-amber-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                            className="text-[11px] font-semibold text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100/80 px-2.5 py-1.5 rounded-lg border border-amber-200/60 active:scale-95 transition-[background-color,border-color,color,transform,opacity] disabled:opacity-40 disabled:cursor-not-allowed"
                                         >
                                             Recalculate out of date ({staleInView.length})
                                         </button>
                                         {isCertificateAccessBusy && <Loader2 size={14} className="animate-spin text-slate-400" />}
                                     </div>
-                                    <table className="w-[calc(100%-2rem)] mx-4 text-left">
+                                    <table className="w-full table-fixed text-left">
+                                        <colgroup>
+                                            <col style={{ width: "2.5%" }} />
+                                            <col style={{ width: "12%" }} />
+                                            <col style={{ width: "5%" }} />
+                                            <col style={{ width: "5.5%" }} />
+                                            <col style={{ width: "5.5%" }} />
+                                            <col style={{ width: "6.5%" }} />
+                                            <col style={{ width: "3.5%" }} />
+                                            <col style={{ width: "4.2%" }} />
+                                            <col style={{ width: "3%" }} />
+                                            <col style={{ width: "4.2%" }} />
+                                            <col style={{ width: "3%" }} />
+                                            <col style={{ width: "4.2%" }} />
+                                            <col style={{ width: "3%" }} />
+                                            <col style={{ width: "4.2%" }} />
+                                            <col style={{ width: "3%" }} />
+                                            <col style={{ width: "6%" }} />
+                                            <col style={{ width: "5.5%" }} />
+                                            <col style={{ width: "8%" }} />
+                                            <col style={{ width: "11.2%" }} />
+                                        </colgroup>
                                         <thead className="bg-slate-50/80 border-b border-slate-100">
                                             <tr>
                                                 <th rowSpan={2} className="px-3 py-3 w-8">
@@ -580,13 +636,14 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                 ))}
                                                 {renderSortHeader('status', 'Status', false, 2)}
                                                 {renderSortHeader('percentage', 'Final Score', true, 2)}
+                                                <th rowSpan={2} className={HEAD_CLASS}>Last download</th>
                                                 <th rowSpan={2} className={`${HEAD_CLASS} text-right`}><span className="sr-only">Certificate</span></th>
                                             </tr>
                                             <tr>
                                                 {DEPARTMENT_COLUMNS.map(d => (
                                                     <React.Fragment key={d.name}>
-                                                        <th className="px-1.5 py-2 text-[9px] font-black uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Score</th>
-                                                        <th className="px-1.5 py-2 text-[9px] font-black uppercase tracking-widest text-slate-400 text-center">Bonus</th>
+                                                        <th className="px-1.5 py-2 text-[11px] font-semibold text-slate-400 text-center border-l border-slate-100">Score</th>
+                                                        <th className="px-1.5 py-2 text-[11px] font-semibold text-slate-400 text-center">Bonus</th>
                                                     </React.Fragment>
                                                 ))}
                                             </tr>
@@ -594,7 +651,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                         <tbody className="divide-y divide-slate-100">
                                             {rows.length === 0 ? (
                                                 <tr>
-                                                    <td colSpan={18} className="px-1.5 py-10 text-center text-sm text-slate-400">No hotels match your search.</td>
+                                                    <td colSpan={19}className="px-1.5 py-10 text-center text-sm text-slate-400">No hotels match your search.</td>
                                                 </tr>
                                             ) : (
                                                 rows.map(r => (
@@ -603,7 +660,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                         onClick={() => setSelectedAuditResultId(r.hotelId)}
                                                         className="cursor-pointer hover:bg-slate-50/80 transition-colors"
                                                     >
-                                                        <td className="px-3 py-3.5" onClick={(e) => e.stopPropagation()}>
+                                                        <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                                                             <input
                                                                 type="checkbox"
                                                                 checked={!!certificateAccess.get(r.hotelId)?.granted}
@@ -613,32 +670,40 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                                 className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-30"
                                                             />
                                                         </td>
-                                                        <td className="px-1.5 py-3.5 text-sm font-bold text-slate-800">{r.name}</td>
-                                                        <td className="px-1.5 py-3.5 text-xs font-mono font-bold text-slate-500">{r.code}</td>
-                                                        <td className="px-1.5 py-3.5 text-xs font-bold text-slate-600">{r.region || '—'}</td>
-                                                        <td className="px-1.5 py-3.5 text-xs font-bold text-slate-600">{r.country || '—'}</td>
-                                                        <td className="px-1.5 py-3.5 text-xs font-bold text-slate-600">{r.brand || '—'}</td>
-                                                        <td className="px-1.5 py-3.5 text-xs font-bold text-slate-600 text-center tabular-nums">{r.stars ?? '—'}</td>
+                                                        <td className="px-1.5 py-2.5 text-xs font-bold text-slate-800">{r.name}</td>
+                                                        <td className="px-1.5 py-2.5 text-xs font-mono font-bold text-slate-500">{r.code}</td>
+                                                        <td className="px-1.5 py-2.5 text-xs font-bold text-slate-600">{r.region || '—'}</td>
+                                                        <td className="px-1.5 py-2.5 text-xs font-bold text-slate-600">{r.country || '—'}</td>
+                                                        <td className="px-1.5 py-2.5 text-xs font-bold text-slate-600">{r.brand || '—'}</td>
+                                                        <td className="px-1.5 py-2.5 text-xs font-bold text-slate-600 text-center tabular-nums">{r.stars ?? '—'}</td>
                                                         {DEPARTMENT_COLUMNS.map(d => {
                                                             const score = departmentScore(r, d.name);
                                                             const bonus = departmentBonus(r, d.name);
                                                             return (
                                                                 <React.Fragment key={d.name}>
-                                                                    <td className="px-1.5 py-3.5 text-sm font-black text-slate-900 text-center tabular-nums border-l border-slate-100">{r.reducedExcludedDepartment === d.name ? 'N/A' : score !== null ? `${score}%` : '—'}</td>
-                                                                    <td className={`px-1.5 py-3.5 text-sm font-bold text-center tabular-nums ${bonus > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>+{bonus}%</td>
+                                                                    <td className="px-1.5 py-2.5 text-xs font-black text-slate-900 text-center tabular-nums border-l border-slate-100">{r.reducedExcludedDepartment === d.name ? 'N/A' : score !== null ? `${score}%` : '—'}</td>
+                                                                    <td className={`px-1.5 py-2.5 text-xs font-bold text-center tabular-nums ${bonus > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>+{bonus}%</td>
                                                                 </React.Fragment>
                                                             );
                                                         })}
-                                                        <td className="px-1.5 py-3.5">{statusBadge(r.status)}</td>
-                                                        <td className="px-1.5 py-3.5 text-sm font-black text-slate-900 text-right tabular-nums">{r.percentage !== null ? `${r.percentage}%` : '—'}</td>
-                                                        <td className="px-1.5 py-3.5 text-right whitespace-nowrap">
+                                                        <td className="px-1.5 py-2.5">{statusBadge(r.status)}</td>
+                                                        <td className="px-1.5 py-2.5 text-xs font-black text-slate-900 text-right tabular-nums">{r.percentage !== null ? `${r.percentage}%` : '—'}</td>
+                                                        <td className="px-1.5 py-2.5 text-xs font-bold text-slate-600 whitespace-nowrap">
+                                                            {certificateDownloads.get(r.hotelId) ? (
+                                                                <div title={`${certificateDownloads.get(r.hotelId)!.count} download(s), first ${formatAccessDate(certificateDownloads.get(r.hotelId)!.first?.downloaded_at ?? null)}`}>
+                                                                    <div className="tabular-nums">{formatAccessDate(certificateDownloads.get(r.hotelId)!.last?.downloaded_at ?? null)}</div>
+                                                                    <div className="text-[10px] text-slate-400">{certificateDownloads.get(r.hotelId)!.count} total</div>
+                                                                </div>
+                                                            ) : <span className="text-slate-400">No downloads</span>}
+                                                        </td>
+                                                        <td className="px-1.5 py-2.5 text-right whitespace-nowrap">
                                                             <div className="inline-flex items-center gap-2">
                                                                 {accessBadge(r.hotelId)}
                                                             <button
                                                                 onClick={(e) => { e.stopPropagation(); handleDownloadCertificate(r); }}
                                                                 disabled={r.status === 'not_audited'}
                                                                 title={r.status === 'not_audited' ? 'Available once the hotel has audited items' : 'Download the brand excellence certificate'}
-                                                                className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-1.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
+                                                                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-1.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-[background-color,border-color,color,transform,opacity] disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
                                                             >
                                                                 <FileText size={11} />
                                                                 <span className="sr-only">Certificate</span>
@@ -661,7 +726,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                 {[10, 25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
                                             </select>
                                             <span>
-                                                {sorted.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, sorted.length)} of {sorted.length}
+                                                {sorted.length === 0 ? 0 : (currentPage - 1) * pageSize + 1} to {Math.min(currentPage * pageSize, sorted.length)} of {sorted.length}
                                             </span>
                                         </div>
                                         <div className="flex items-center gap-1">

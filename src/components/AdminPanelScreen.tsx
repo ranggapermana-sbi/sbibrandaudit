@@ -6,7 +6,8 @@ import { isExcludedHotel, withoutExcludedHotels } from '../lib/hotelExclusion';
 import { buildCertificateInput, downloadHotelCertificate, type CertificateInput } from '../lib/certificate';
 import {
     fetchCertificateAccess, grantCertificateAccess, recalculateCertificateAccess, revokeCertificateAccess,
-    certificateFingerprint, type CertificateAccessRow, type CertificateGrant
+    certificateFingerprint, fetchCertificateDownloadLog, summariseCertificateDownloads,
+    type CertificateAccessRow, type CertificateDownloadEntry, type CertificateGrant
 } from '../lib/certificateAccessStore';
 import { downloadAuditExport, fetchAuditRecords } from '../lib/auditExport';
 import { BONUS_RULES, bonusRuleForCategory, bonusCategoryAppliesTo } from '../lib/bonusRules';
@@ -2572,11 +2573,21 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         () => new Map(certificateAccess.map(row => [row.hotel_id, row])),
         [certificateAccess]
     );
+    const [certificateDownloadLog, setCertificateDownloadLog] = useState<CertificateDownloadEntry[]>([]);
+    const certificateDownloadsByHotel = useMemo(
+        () => summariseCertificateDownloads(certificateDownloadLog),
+        [certificateDownloadLog]
+    );
     const reloadCertificateAccess = useCallback(async () => {
         try {
             setCertificateAccess(await fetchCertificateAccess());
         } catch (err) {
             console.error('Error loading certificate access:', err);
+        }
+        try {
+            setCertificateDownloadLog(await fetchCertificateDownloadLog());
+        } catch (err) {
+            console.error('Error loading certificate downloads:', err);
         }
     }, []);
     useEffect(() => {
@@ -5569,6 +5580,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                         handleDownloadCertificate={handleDownloadCertificate}
                         certificateAccess={certificateAccessByHotel}
                         staleCertificateIds={staleCertificateIds}
+                        certificateDownloads={certificateDownloadsByHotel}
                         isCertificateAccessBusy={isCertificateAccessBusy}
                         onGrantCertificateAccess={handleGrantCertificateAccess}
                         onRecalculateCertificateAccess={handleRecalculateCertificateAccess}
