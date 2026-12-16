@@ -79,7 +79,7 @@ export const CertificateDownloadPanel: React.FC<{ userProfile?: any }> = ({ user
                             <div className="min-w-0">
                                 <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-tight">2026 Branding Audit Result</h3>
                                 <p className="text-xs text-slate-500 mt-1">
-                                    {rows.length > 1 ? `${row.hotel_name} | ` : ''}Result: <span className={`font-extrabold ${data.status === 'passed' ? 'text-emerald-600' : 'text-rose-600'}`}>{data.status === 'passed' ? 'Passed' : 'Not passed'}</span>{grantedOn ? ` | Available since ${grantedOn}` : ''}
+                                    {rows.length > 1 ? `${row.hotel_name}` : ''}{rows.length > 1 && grantedOn ? ' | ' : ''}{grantedOn ? `Available since ${grantedOn}` : ''}
                                 </p>
                             </div>
                         </div>
@@ -87,6 +87,7 @@ export const CertificateDownloadPanel: React.FC<{ userProfile?: any }> = ({ user
                             <div className="text-left sm:text-right">
                                 <p className="text-[10px] font-black tracking-widest text-slate-400 uppercase">Final score</p>
                                 <p className="text-2xl sm:text-3xl font-black text-slate-900 tabular-nums leading-none mt-1">{score}</p>
+                                <p className={`text-xs font-extrabold mt-1.5 ${data.status === 'passed' ? 'text-emerald-600' : 'text-rose-600'}`}>{data.status === 'passed' ? 'Passed' : 'Not passed'}</p>
                             </div>
                             <button
                                 onClick={() => download(row)}
