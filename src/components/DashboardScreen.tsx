@@ -9,6 +9,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { fetchMasterHotels } from '../lib/hotelsService';
 import { apiCache } from '../lib/cache';
+import { CertificateDownloadPanel } from './CertificateDownloadPanel';
 
 interface DashboardProps {
   onViewPending: () => void;
@@ -949,6 +950,8 @@ export default function DashboardScreen({ onViewPending, userProfile, onProfileU
         </section>
 
 
+
+        <CertificateDownloadPanel userProfile={userProfile} />
 
         <section className="mb-6 sm:mb-10">
             <div 

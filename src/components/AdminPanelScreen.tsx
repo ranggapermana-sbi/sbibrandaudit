@@ -3,7 +3,11 @@ import { ArrowLeft, CheckCircle, Clock, ChevronRight, ChevronLeft, ChevronsLeft,
 import { supabase, HOTELS_URL, HOTELS_KEY } from '../lib/supabase';
 import { apiCache } from '../lib/cache';
 import { isExcludedHotel, withoutExcludedHotels } from '../lib/hotelExclusion';
-import { buildCertificateInput, downloadHotelCertificate } from '../lib/certificate';
+import { buildCertificateInput, downloadHotelCertificate, type CertificateInput } from '../lib/certificate';
+import {
+    fetchCertificateAccess, grantCertificateAccess, recalculateCertificateAccess, revokeCertificateAccess,
+    certificateFingerprint, type CertificateAccessRow, type CertificateGrant
+} from '../lib/certificateAccessStore';
 import { downloadAuditExport, fetchAuditRecords } from '../lib/auditExport';
 import { BONUS_RULES, bonusRuleForCategory, bonusCategoryAppliesTo } from '../lib/bonusRules';
 import { createSubmissionSync } from '../lib/submissionSync';
@@ -17,6 +21,7 @@ import { DeductionsView } from './admin/DeductionsView';
 import { PassFailDashboardView } from './admin/PassFailDashboardView';
 import { AuditSimulatorView } from './admin/AuditSimulatorView';
 import { AlternativeCertificateView } from './admin/AlternativeCertificateView';
+import { CertificatesReportView } from './admin/CertificatesReportView';
 import { AuditDeduction, fetchActiveDeductions } from '../lib/deductions';
 import { ProgressReportView } from './admin/ProgressReportView';
 import { InspectionV2View } from './admin/InspectionV2View';
@@ -170,7 +175,7 @@ const getAlignedMainUrl = (rawUrl: string, key: string): string => {
 const MAIN_URL = getAlignedMainUrl(MAIN_URL_RAW, MAIN_KEY);
 
 export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { userProfile: any, onBack: () => void, onLogout: () => void }) {
-    const [subView, setSubView] = useState<'dashboard' | 'departments' | 'hotels' | 'batches' | 'categories' | 'items' | 'groups' | 'users' | 'access' | 'inspection' | 'inspection_v2' | 'auditor_assignment' | 'progress_report' | 'audit_results' | 'deductions' | 'pass_fail_dashboard' | 'audit_simulator' | 'alternative_certificate'>('dashboard');
+    const [subView, setSubView] = useState<'dashboard' | 'departments' | 'hotels' | 'batches' | 'categories' | 'items' | 'groups' | 'users' | 'access' | 'inspection' | 'inspection_v2' | 'auditor_assignment' | 'progress_report' | 'audit_results' | 'deductions' | 'pass_fail_dashboard' | 'audit_simulator' | 'alternative_certificate' | 'certificates_12'>('dashboard');
     const [progressRegionFilter, setProgressRegionFilter] = useState<string>('');
     const [progressCountryFilter, setProgressCountryFilter] = useState<string>('');
     const [progressBrandFilter, setProgressBrandFilter] = useState<string>('');
@@ -1236,7 +1241,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         }
     }, []);
     useEffect(() => {
-        if (subView === 'deductions' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator' || subView === 'alternative_certificate') {
+        if (subView === 'deductions' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator' || subView === 'alternative_certificate' || subView === 'certificates_12') {
             fetchDeductions();
         }
     }, [subView, fetchDeductions]);
@@ -1268,7 +1273,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
     }, [progressSync]);
 
     useEffect(() => {
-        if (subView !== 'inspection' && subView !== 'progress_report' && subView !== 'audit_results' && subView !== 'pass_fail_dashboard' && subView !== 'audit_simulator' && subView !== 'alternative_certificate') return;
+        if (subView !== 'inspection' && subView !== 'progress_report' && subView !== 'audit_results' && subView !== 'pass_fail_dashboard' && subView !== 'audit_simulator' && subView !== 'alternative_certificate' && subView !== 'certificates_12') return;
 
         // The progress report only needs the light progress columns; inspection still needs full rows
         const refreshSubmissions = subView === 'inspection' ? fetchAllSubmissions : fetchProgressSubmissions;
@@ -2193,7 +2198,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         if (subView === 'hotels' || subView === 'progress_report' || subView === 'inspection') {
             fetchFinalizedStatuses();
         }
-        if (subView === 'progress_report' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator' || subView === 'alternative_certificate') {
+        if (subView === 'progress_report' || subView === 'audit_results' || subView === 'pass_fail_dashboard' || subView === 'audit_simulator' || subView === 'alternative_certificate' || subView === 'certificates_12') {
             // Force refresh: the report must not use cached reference data (hotels, groups, items, categories)
             fetchHotelsFromSupabase(true);
             fetchDepartmentsFromSupabase();
@@ -2514,8 +2519,9 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         }
     };
 
-    // Builds and downloads the Brand Excellence certificate for one hotel's audit result
-    const handleDownloadCertificate = async (result: {
+    // The official certificate input for one hotel's audit result. Shared by the admin download,
+    // granting hotel access (frozen at grant) and recalculation.
+    const buildOfficialCertificateInput = (result: {
         name: string;
         code: string;
         status: 'passed' | 'failed' | 'not_audited';
@@ -2529,32 +2535,143 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
         bonusTotal: number;
         deductions: { percentage: number; reason: string }[];
         categories: { departmentId: string; earned: number; max: number; isBonus: boolean }[];
-    }) => {
+    }): CertificateInput => buildCertificateInput(
+        { name: result.name, code: result.code },
+        {
+            status: result.status,
+            percentage: result.percentage,
+            basePercentage: result.basePercentage,
+            reducedScheme: result.reducedScheme,
+            reducedExcludedDepartment: result.reducedExcludedDepartment,
+            reducedRawMax: result.reducedRawMax,
+            normalisedPercentage: result.normalisedPercentage,
+            bonusRows: result.bonusRows,
+            bonusTotal: result.bonusTotal,
+            deductions: result.deductions
+        },
+        result.categories,
+        departments,
+        activeScoring.weights as Record<string, number>
+    );
+
+    // Builds and downloads the Brand Excellence certificate for one hotel's audit result
+    const handleDownloadCertificate = async (result: Parameters<typeof buildOfficialCertificateInput>[0]) => {
         try {
-            const input = buildCertificateInput(
-                { name: result.name, code: result.code },
-                {
-                    status: result.status,
-                    percentage: result.percentage,
-                    basePercentage: result.basePercentage,
-                    reducedScheme: result.reducedScheme,
-                    reducedExcludedDepartment: result.reducedExcludedDepartment,
-                    reducedRawMax: result.reducedRawMax,
-                    normalisedPercentage: result.normalisedPercentage,
-                    bonusRows: result.bonusRows,
-                    bonusTotal: result.bonusTotal,
-                    deductions: result.deductions
-                },
-                result.categories,
-                departments,
-                activeScoring.weights as Record<string, number>
-            );
-            await downloadHotelCertificate(input);
+            await downloadHotelCertificate(buildOfficialCertificateInput(result));
         } catch (err) {
             console.error("Error creating certificate:", err);
             setToastMessage('Could not create the certificate. Please try again.');
             setTimeout(() => setToastMessage(null), 4000);
         }
+    };
+
+    // Hotel certificate access (audit_certificate_access). Granted hotels see their frozen certificate on the dashboard.
+    const [certificateAccess, setCertificateAccess] = useState<CertificateAccessRow[]>([]);
+    const [isCertificateAccessBusy, setIsCertificateAccessBusy] = useState(false);
+    const certificateAccessByHotel = useMemo(
+        () => new Map(certificateAccess.map(row => [row.hotel_id, row])),
+        [certificateAccess]
+    );
+    const reloadCertificateAccess = useCallback(async () => {
+        try {
+            setCertificateAccess(await fetchCertificateAccess());
+        } catch (err) {
+            console.error('Error loading certificate access:', err);
+        }
+    }, []);
+    useEffect(() => {
+        if (subView === 'audit_results' && userProfile?.access_level === 'admin') {
+            reloadCertificateAccess();
+        }
+    }, [subView, userProfile?.access_level, reloadCertificateAccess]);
+
+    const certificateAdminName = userProfile
+        ? (`${userProfile.first_name || ''} ${userProfile.last_name || ''}`.trim() || userProfile.email || 'Admin')
+        : 'Admin';
+
+    // Frozen certificate data for one audited hotel, using the scoring currently live
+    const certificateGrantFor = (hotelId: string): CertificateGrant | null => {
+        const result = auditResults.find(r => r.hotelId === hotelId);
+        if (!result || result.status === 'not_audited') return null;
+        return {
+            hotelId: result.hotelId,
+            hotelCode: result.code,
+            hotelName: result.name,
+            data: buildOfficialCertificateInput(result),
+            scoringVersion: activeScoringVersion?.name ?? 'Original'
+        };
+    };
+
+    const runCertificateAccessAction = async (successMessage: string, action: () => Promise<void>) => {
+        setIsCertificateAccessBusy(true);
+        try {
+            await action();
+            await reloadCertificateAccess();
+            setToastMessage(successMessage);
+        } catch (err: any) {
+            console.error('Certificate access update failed:', err);
+            setToastMessage(`Certificate access update failed: ${err?.message || 'request failed'}`);
+        } finally {
+            setIsCertificateAccessBusy(false);
+            setTimeout(() => setToastMessage(null), 4000);
+        }
+    };
+
+    const handleGrantCertificateAccess = (hotelIds: string[]) => {
+        const grants = hotelIds.map(certificateGrantFor).filter((g): g is CertificateGrant => g !== null);
+        if (grants.length === 0) {
+            setToastMessage('Only audited hotels can be given a certificate.');
+            setTimeout(() => setToastMessage(null), 4000);
+            return Promise.resolve();
+        }
+        return runCertificateAccessAction(
+            `Download access granted to ${grants.length} hotel(s).`,
+            () => grantCertificateAccess(grants, certificateAdminName)
+        );
+    };
+
+    // Granted hotels whose frozen certificate no longer matches current results (scores or audit data changed since it was frozen)
+    const staleCertificateIds = useMemo(() => {
+        const stale = new Set<string>();
+        certificateAccess.forEach(row => {
+            if (!row.granted || !row.certificate_data) return;
+            const grant = certificateGrantFor(row.hotel_id);
+            if (!grant || certificateFingerprint(grant.data) !== certificateFingerprint(row.certificate_data)) {
+                stale.add(row.hotel_id);
+            }
+        });
+        return stale;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [certificateAccess, auditResults, activeScoring, departments]);
+
+    const handleRecalculateCertificateAccess = (hotelIds: string[]) => {
+        const granted = hotelIds.filter(id => certificateAccessByHotel.get(id)?.granted);
+        const grants = granted.map(certificateGrantFor).filter((g): g is CertificateGrant => g !== null);
+        // Granted hotels that are no longer audited cannot be recalculated. Name them so the admin knows.
+        const skipped = granted
+            .filter(id => !grants.some(g => g.hotelId === id))
+            .map(id => certificateAccessByHotel.get(id)?.hotel_name ?? id);
+        if (grants.length === 0) {
+            setToastMessage(skipped.length
+                ? `Not recalculated, no longer audited: ${skipped.join(', ')}.`
+                : 'No granted hotels selected to recalculate.');
+            setTimeout(() => setToastMessage(null), 6000);
+            return Promise.resolve();
+        }
+        return runCertificateAccessAction(
+            `Recalculated ${grants.length} certificate(s) from current data.` +
+                (skipped.length ? ` Not recalculated, no longer audited: ${skipped.join(', ')}.` : ''),
+            () => recalculateCertificateAccess(grants, certificateAdminName)
+        );
+    };
+
+    const handleRevokeCertificateAccess = (hotelIds: string[]) => {
+        const granted = hotelIds.filter(id => certificateAccessByHotel.get(id)?.granted);
+        if (granted.length === 0) return Promise.resolve();
+        return runCertificateAccessAction(
+            `Download access removed for ${granted.length} hotel(s).`,
+            () => revokeCertificateAccess(granted, certificateAdminName)
+        );
     };
 
     // Pre-index allSubmissions by hotel_id for O(1) submission retrieval per hotel
@@ -5118,7 +5235,7 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                         </button>
                     )}
                     <h1 className="text-xl font-bold text-slate-900 tracking-tight ml-3">
-                        {subView === 'departments' ? 'Audit Departments' : subView === 'hotels' ? 'Master Hotel List' : subView === 'batches' ? 'Audit Batch' : subView === 'categories' ? 'Audit Category' : subView === 'items' ? 'Audit Items' : subView === 'groups' ? 'Audit Groups' : subView === 'users' ? 'User Management' : subView === 'inspection_v2' ? 'Audit Inspection v2' : subView === 'inspection' ? 'Audit Inspection (v1)' : subView === 'progress_report' ? 'Audit Progress Report' : subView === 'pass_fail_dashboard' ? 'Pass / Fail Dashboard' : subView === 'audit_simulator' ? 'Audit Score Simulator' : subView === 'alternative_certificate' ? 'Alternative Certificate' : 'Admin Dashboard'}
+                        {subView === 'departments' ? 'Audit Departments' : subView === 'hotels' ? 'Master Hotel List' : subView === 'batches' ? 'Audit Batch' : subView === 'categories' ? 'Audit Category' : subView === 'items' ? 'Audit Items' : subView === 'groups' ? 'Audit Groups' : subView === 'users' ? 'User Management' : subView === 'inspection_v2' ? 'Audit Inspection v2' : subView === 'inspection' ? 'Audit Inspection (v1)' : subView === 'progress_report' ? 'Audit Progress Report' : subView === 'pass_fail_dashboard' ? 'Pass / Fail Dashboard' : subView === 'audit_simulator' ? 'Audit Score Simulator' : subView === 'alternative_certificate' ? 'Alternative Certificate' : subView === 'certificates_12' ? 'Certificates 1 and 2' : 'Admin Dashboard'}
                     </h1>
                 </div>
                 <div className="flex items-center gap-3">
@@ -5410,6 +5527,13 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                             onScoringChanged={reloadScoring}
                         />
                     ) : null
+                ) : subView === 'certificates_12' ? (
+                    userProfile?.access_level === 'admin' ? (
+                        <CertificatesReportView
+                            auditInput={auditResultsInput}
+                            onBackToDashboard={() => { setSubView('dashboard'); setSearchQuery(''); }}
+                        />
+                    ) : null
                 ) : subView === 'alternative_certificate' ? (
                     userProfile?.access_level === 'admin' ? (
                         <AlternativeCertificateView
@@ -5443,6 +5567,12 @@ export default function AdminPanelScreen({ userProfile, onBack, onLogout }: { us
                         progressDataError={progressDataError}
                         fetchProgressSubmissions={fetchProgressSubmissions}
                         handleDownloadCertificate={handleDownloadCertificate}
+                        certificateAccess={certificateAccessByHotel}
+                        staleCertificateIds={staleCertificateIds}
+                        isCertificateAccessBusy={isCertificateAccessBusy}
+                        onGrantCertificateAccess={handleGrantCertificateAccess}
+                        onRecalculateCertificateAccess={handleRecalculateCertificateAccess}
+                        onRevokeCertificateAccess={handleRevokeCertificateAccess}
                         handleExportAuditResults={handleExportAuditResults}
                         isExportingAuditResults={isExportingAuditResults}
                         onBackToReport={() => { setSubView('inspection'); setSearchQuery(''); }}

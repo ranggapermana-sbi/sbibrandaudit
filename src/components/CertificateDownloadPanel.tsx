@@ -1,0 +1,101 @@
+import React, { useEffect, useState } from 'react';
+import { Download, FileText, Loader2 } from 'lucide-react';
+import { downloadHotelCertificate, type CertificateInput } from '../lib/certificate';
+import { fetchOwnCertificates, type CertificateAccessRow } from '../lib/certificateAccessStore';
+import { fetchMasterHotels } from '../lib/hotelsService';
+import { apiCache } from '../lib/cache';
+
+// Shown to a hotel only after an admin has granted download access. The certificate is the frozen data from the grant.
+export const CertificateDownloadPanel: React.FC<{ userProfile?: any }> = ({ userProfile }) => {
+    const [rows, setRows] = useState<CertificateAccessRow[]>([]);
+    const [downloadingHotelId, setDownloadingHotelId] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    // The hotel being viewed: the property picked on the dashboard (master hotel id). Without a pick, the profile's hotel list.
+    // Profile hotel fields can hold comma-separated lists (for example "SBTS,SIIN,RISB"), so they are split.
+    const storedHotelId = (typeof localStorage !== 'undefined' ? localStorage.getItem('selected_hotel_id') : null) || '';
+    const splitList = (value: unknown): string[] => String(value || '').split(',').map(s => s.trim()).filter(Boolean);
+    const candidates = storedHotelId
+        ? splitList(storedHotelId)
+        : [...splitList(userProfile?.hotel_id), ...splitList(userProfile?.hotel_code)];
+    const candidateKey = candidates.join(',');
+
+    useEffect(() => {
+        let cancelled = false;
+        const wanted = candidateKey ? candidateKey.split(',') : [];
+        (async () => {
+            // The admin grants with the master hotel id and code, so resolve the candidates to both
+            const ids = new Set(wanted);
+            const codes = new Set(wanted);
+            try {
+                const hotels = await apiCache.getOrFetch<any[]>('dashboard_hotels', async () => {
+                    const rows = await fetchMasterHotels();
+                    return rows.map(h => ({ id: h.id, name: h.name, location: h.location, code: h.code }));
+                });
+                const lower = wanted.map(v => v.toLowerCase());
+                hotels
+                    .filter(h => lower.includes(String(h.id).toLowerCase()) || lower.includes(String(h.code).toLowerCase()))
+                    .forEach(h => { ids.add(String(h.id)); codes.add(String(h.code)); });
+            } catch (err) {
+                console.warn('Could not resolve hotel for certificate access:', err);
+            }
+            const found = wanted.length ? await fetchOwnCertificates([...ids], [...codes]) : [];
+            if (!cancelled) setRows(found.filter(r => r.certificate_data));
+        })().catch(err => {
+            console.warn('Could not load certificate access:', err);
+            if (!cancelled) setRows([]);
+        });
+        return () => { cancelled = true; };
+    }, [candidateKey]);
+
+    if (rows.length === 0) return null;
+
+    const download = async (row: CertificateAccessRow) => {
+        setDownloadingHotelId(row.hotel_id);
+        setError(null);
+        try {
+            await downloadHotelCertificate(row.certificate_data as CertificateInput);
+        } catch (err) {
+            console.error('Error creating certificate:', err);
+            setError('Could not create the certificate. Please try again.');
+        } finally {
+            setDownloadingHotelId(null);
+        }
+    };
+
+    return (
+        <section className="mb-6 sm:mb-10 space-y-3">
+            {rows.map(row => {
+                const data = row.certificate_data as CertificateInput;
+                const grantedOn = row.granted_at ? new Date(row.granted_at).toLocaleDateString() : null;
+                const score = data.overallPercentage !== null && data.overallPercentage !== undefined ? `${data.overallPercentage}%` : '—';
+                const isDownloading = downloadingHotelId === row.hotel_id;
+                return (
+                    <div key={row.hotel_id} className="bg-white p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-indigo-200/70 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                            <div className="p-2 bg-indigo-50 text-indigo-700 rounded-xl">
+                                <FileText size={20} />
+                            </div>
+                            <div>
+                                <span className="text-[10px] font-black tracking-widest text-indigo-600 uppercase">Certificate</span>
+                                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-tight mt-0.5">SBI Brand Audit 2026 Certificate</h3>
+                                <p className="text-xs text-slate-500 mt-1">
+                                    {rows.length > 1 ? `${row.hotel_name} | ` : ''}Final score {score} | Result: <span className={`font-extrabold ${data.status === 'passed' ? 'text-emerald-600' : 'text-rose-600'}`}>{data.status === 'passed' ? 'Passed' : 'Not passed'}</span>{grantedOn ? ` | Available since ${grantedOn}` : ''}
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            onClick={() => download(row)}
+                            disabled={isDownloading}
+                            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-widest active:scale-95 transition-all disabled:opacity-50"
+                        >
+                            {isDownloading ? <Loader2 className="animate-spin" size={14} /> : <Download size={14} />}
+                            Download certificate
+                        </button>
+                    </div>
+                );
+            })}
+            {error && <p className="text-xs font-bold text-rose-600">{error}</p>}
+        </section>
+    );
+};

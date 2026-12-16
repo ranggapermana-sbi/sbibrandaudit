@@ -1,7 +1,10 @@
 import React from 'react';
-import { ArrowLeft, AlertCircle, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeft, ChevronsRight, Download, FileText, Loader2, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, AlertCircle, ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeft, ChevronsRight, Download, FileText, Loader2, RefreshCw, Search } from 'lucide-react';
 import { AuditItem, AuditCategory, Department } from '../../types';
 import { AUDIT_PASS_THRESHOLD, AuditResult } from '../../lib/auditResults';
+import type { CertificateAccessRow } from '../../lib/certificateAccessStore';
+
+const formatAccessDate = (iso: string | null): string => (iso ? new Date(iso).toLocaleString() : '—');
 
 type AuditSortField = 'name' | 'code' | 'status' | 'percentage';
 type AuditSortDirection = 'asc' | 'desc';
@@ -33,6 +36,14 @@ export interface AuditResultsViewProps {
     progressDataError: string | null;
     fetchProgressSubmissions: (forceFull?: boolean) => Promise<void> | void;
     handleDownloadCertificate: (result: AuditResult) => Promise<void> | void;
+    // Hotel download access: granted hotels (by hotel id) and the actions that change it
+    certificateAccess: Map<string, CertificateAccessRow>;
+    // Granted hotels whose frozen certificate no longer matches current results
+    staleCertificateIds: Set<string>;
+    isCertificateAccessBusy: boolean;
+    onGrantCertificateAccess: (hotelIds: string[]) => Promise<void> | void;
+    onRecalculateCertificateAccess: (hotelIds: string[]) => Promise<void> | void;
+    onRevokeCertificateAccess: (hotelIds: string[]) => Promise<void> | void;
     handleExportAuditResults: (departmentNames: string[]) => Promise<void> | void;
     isExportingAuditResults: boolean;
     onBackToReport: () => void;
@@ -44,7 +55,8 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
         selectedAuditResultId, setSelectedAuditResultId, auditResultsSearch, setAuditResultsSearch,
         collapsedAuditDepartments, setCollapsedAuditDepartments,
         progressDataLoaded, progressDataLoading, progressDataError, fetchProgressSubmissions,
-        handleDownloadCertificate, handleExportAuditResults, isExportingAuditResults, onBackToReport
+        handleDownloadCertificate, handleExportAuditResults, isExportingAuditResults, onBackToReport,
+        certificateAccess, staleCertificateIds, isCertificateAccessBusy, onGrantCertificateAccess, onRecalculateCertificateAccess, onRevokeCertificateAccess
     } = props;
     const EXPORT_DEPARTMENTS = ['Branding & Marketing', 'Digital Marketing', 'Online Reputation', 'CRM & Loyalty'];
     const [isExportDialogOpen, setIsExportDialogOpen] = React.useState(false);
@@ -54,6 +66,31 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
     const [sortDirection, setSortDirection] = React.useState<AuditSortDirection>('asc');
     const [page, setPage] = React.useState(1);
     const [pageSize, setPageSize] = React.useState(10);
+
+    const accessBadge = (hotelId: string) => {
+        const row = certificateAccess.get(hotelId);
+        if (!row?.granted) return null;
+        const recalculated = row.recalculated_at ? ` · recalculated ${formatAccessDate(row.recalculated_at)}` : '';
+        const stale = staleCertificateIds.has(hotelId);
+        if (stale) {
+            return (
+                <span
+                    title={`Out of date: current results differ from the certificate frozen ${formatAccessDate(row.granted_at)}. Recalculate to update it.${recalculated}`}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-black uppercase tracking-wider whitespace-nowrap"
+                >
+                    <AlertCircle size={10} /> Out of date
+                </span>
+            );
+        }
+        return (
+            <span
+                title={`Granted ${formatAccessDate(row.granted_at)} · scoring: ${row.scoring_version ?? '—'}${recalculated}`}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-black uppercase tracking-wider whitespace-nowrap"
+            >
+                <Check size={10} /> Access on
+            </span>
+        );
+    };
 
     const toggleSort = (field: AuditSortField) => {
         if (field === sortField) {
@@ -161,6 +198,57 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                             </button>
                                         </div>
                                     </div>
+
+                                    {(() => {
+                                        const access = certificateAccess.get(selectedResult.hotelId);
+                                        const granted = !!access?.granted;
+                                        const busy = isCertificateAccessBusy;
+                                        return (
+                                            <div className="bg-white p-5 rounded-[20px] border border-slate-150/80 shadow-sm flex flex-wrap items-center justify-between gap-4">
+                                                <div>
+                                                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Hotel download access</p>
+                                                    <p className="mt-1 text-sm font-bold text-slate-700">
+                                                        {granted
+                                                            ? `Granted ${formatAccessDate(access?.granted_at ?? null)}. The certificate is frozen with scoring "${access?.scoring_version ?? '—'}".${access?.recalculated_at ? ` Recalculated ${formatAccessDate(access.recalculated_at)}.` : ''}`
+                                                            : 'Not granted. The hotel cannot see a certificate yet.'}
+                                                        {granted && staleCertificateIds.has(selectedResult.hotelId) && (
+                                                            <span className="block mt-1 text-amber-700">Out of date: current results differ from the frozen certificate. Recalculate to update it.</span>
+                                                        )}
+                                                    </p>
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    {granted ? (
+                                                        <>
+                                                            <button
+                                                                onClick={() => onRecalculateCertificateAccess([selectedResult.hotelId])}
+                                                                disabled={busy}
+                                                                title="Recalculate the frozen certificate from current data"
+                                                                className="text-[10px] font-black uppercase tracking-widest text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                                            >
+                                                                Recalculate
+                                                            </button>
+                                                            <button
+                                                                onClick={() => onRevokeCertificateAccess([selectedResult.hotelId])}
+                                                                disabled={busy}
+                                                                className="text-[10px] font-black uppercase tracking-widest text-rose-700 hover:text-rose-900 bg-white hover:bg-rose-50 px-3.5 py-2 rounded-xl border border-rose-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                                            >
+                                                                Remove access
+                                                            </button>
+                                                        </>
+                                                    ) : (
+                                                        <button
+                                                            onClick={() => onGrantCertificateAccess([selectedResult.hotelId])}
+                                                            disabled={busy || selectedResult.status === 'not_audited'}
+                                                            title={selectedResult.status === 'not_audited' ? 'Available once the hotel has audited items' : 'Freeze the official certificate and allow the hotel to download it'}
+                                                            className="text-[10px] font-black uppercase tracking-widest text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3.5 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                                        >
+                                                            Allow download
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
 
                                     {selectedResult.categories.length === 0 ? (
                                         <div className="bg-white p-6 rounded-[20px] border border-slate-150/80 shadow-sm">
@@ -322,6 +410,25 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                         const counts: Record<'passed' | 'failed' | 'not_audited', number> = { passed: 0, failed: 0, not_audited: 0 };
                         auditResults.forEach(r => { counts[r.status] += 1; });
 
+                        // Download access is saved per hotel: the checkbox grants or removes it straight away.
+                        // Header and bulk actions cover the audited hotels in the current search (all pages).
+                        const auditedSorted = sorted.filter(r => r.status !== 'not_audited');
+                        const grantedInView = auditedSorted.filter(r => certificateAccess.get(r.hotelId)?.granted).map(r => r.hotelId);
+                        const notGrantedInView = auditedSorted.filter(r => !certificateAccess.get(r.hotelId)?.granted).map(r => r.hotelId);
+                        const allAuditedGranted = auditedSorted.length > 0 && notGrantedInView.length === 0;
+                        const toggleCertRow = (hotelId: string) => {
+                            if (certificateAccess.get(hotelId)?.granted) onRevokeCertificateAccess([hotelId]);
+                            else onGrantCertificateAccess([hotelId]);
+                        };
+                        const staleInView = grantedInView.filter(id => staleCertificateIds.has(id));
+                        const toggleCertAll = () => {
+                            if (allAuditedGranted) {
+                                if (grantedInView.length > 0) onRevokeCertificateAccess(grantedInView);
+                            } else if (notGrantedInView.length > 0) {
+                                onGrantCertificateAccess(notGrantedInView);
+                            }
+                        };
+
                         return (
                             <div className="space-y-6 animate-fadeIn">
                                 <div>
@@ -421,9 +528,47 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                 </div>
 
                                 <div className="bg-white rounded-[20px] border border-slate-150/80 shadow-sm overflow-hidden">
+                                    <div className="flex flex-wrap items-center gap-3 px-6 py-3 border-b border-slate-100 bg-slate-50/50">
+                                        <span className="text-xs font-bold text-slate-600">Download access: {grantedInView.length} of {auditedSorted.length} audited hotels in view</span>
+                                        <button
+                                            onClick={toggleCertAll}
+                                            disabled={auditedSorted.length === 0 || isCertificateAccessBusy}
+                                            title={allAuditedGranted ? 'Remove download access for every audited hotel in view' : 'Allow download for every audited hotel in view. Each certificate is frozen at this moment.'}
+                                            className="text-[10px] font-black uppercase tracking-widest text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100/80 px-3 py-2 rounded-xl border border-indigo-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                        >
+                                            {allAuditedGranted ? 'Remove all in view' : `Allow all in view (${notGrantedInView.length})`}
+                                        </button>
+                                        <button
+                                            onClick={() => onRecalculateCertificateAccess(grantedInView)}
+                                            disabled={isCertificateAccessBusy || grantedInView.length === 0}
+                                            title="Recalculate the frozen certificates of granted hotels in view from current data"
+                                            className="text-[10px] font-black uppercase tracking-widest text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 px-3 py-2 rounded-xl border border-slate-200 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                        >
+                                            Recalculate granted ({grantedInView.length})
+                                        </button>
+                                        <button
+                                            onClick={() => onRecalculateCertificateAccess(staleInView)}
+                                            disabled={isCertificateAccessBusy || staleInView.length === 0}
+                                            title="Recalculate only the granted certificates that no longer match current results"
+                                            className="text-[10px] font-black uppercase tracking-widest text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100/80 px-3 py-2 rounded-xl border border-amber-200/60 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                        >
+                                            Recalculate out of date ({staleInView.length})
+                                        </button>
+                                        {isCertificateAccessBusy && <Loader2 size={14} className="animate-spin text-slate-400" />}
+                                    </div>
                                     <table className="w-[calc(100%-2rem)] mx-4 text-left">
                                         <thead className="bg-slate-50/80 border-b border-slate-100">
                                             <tr>
+                                                <th rowSpan={2} className="px-3 py-3 w-8">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={allAuditedGranted}
+                                                        onChange={toggleCertAll}
+                                                        disabled={auditedSorted.length === 0 || isCertificateAccessBusy}
+                                                        aria-label="Allow download for all audited hotels in view"
+                                                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-30"
+                                                    />
+                                                </th>
                                                 {renderSortHeader('name', 'Hotel', false, 2)}
                                                 {renderSortHeader('code', 'Code', false, 2)}
                                                 <th rowSpan={2} className={HEAD_CLASS}>Region</th>
@@ -449,7 +594,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                         <tbody className="divide-y divide-slate-100">
                                             {rows.length === 0 ? (
                                                 <tr>
-                                                    <td colSpan={17} className="px-1.5 py-10 text-center text-sm text-slate-400">No hotels match your search.</td>
+                                                    <td colSpan={18} className="px-1.5 py-10 text-center text-sm text-slate-400">No hotels match your search.</td>
                                                 </tr>
                                             ) : (
                                                 rows.map(r => (
@@ -458,6 +603,16 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                         onClick={() => setSelectedAuditResultId(r.hotelId)}
                                                         className="cursor-pointer hover:bg-slate-50/80 transition-colors"
                                                     >
+                                                        <td className="px-3 py-3.5" onClick={(e) => e.stopPropagation()}>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={!!certificateAccess.get(r.hotelId)?.granted}
+                                                                onChange={() => toggleCertRow(r.hotelId)}
+                                                                disabled={r.status === 'not_audited' || isCertificateAccessBusy}
+                                                                aria-label={`Download access for ${r.name}`}
+                                                                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-30"
+                                                            />
+                                                        </td>
                                                         <td className="px-1.5 py-3.5 text-sm font-bold text-slate-800">{r.name}</td>
                                                         <td className="px-1.5 py-3.5 text-xs font-mono font-bold text-slate-500">{r.code}</td>
                                                         <td className="px-1.5 py-3.5 text-xs font-bold text-slate-600">{r.region || '—'}</td>
@@ -476,7 +631,9 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                         })}
                                                         <td className="px-1.5 py-3.5">{statusBadge(r.status)}</td>
                                                         <td className="px-1.5 py-3.5 text-sm font-black text-slate-900 text-right tabular-nums">{r.percentage !== null ? `${r.percentage}%` : '—'}</td>
-                                                        <td className="px-1.5 py-3.5 text-right">
+                                                        <td className="px-1.5 py-3.5 text-right whitespace-nowrap">
+                                                            <div className="inline-flex items-center gap-2">
+                                                                {accessBadge(r.hotelId)}
                                                             <button
                                                                 onClick={(e) => { e.stopPropagation(); handleDownloadCertificate(r); }}
                                                                 disabled={r.status === 'not_audited'}
@@ -486,6 +643,7 @@ export const AuditResultsView: React.FC<AuditResultsViewProps> = (props) => {
                                                                 <FileText size={11} />
                                                                 <span className="sr-only">Certificate</span>
                                                             </button>
+                                                            </div>
                                                         </td>
                                                     </tr>
                                                 ))
