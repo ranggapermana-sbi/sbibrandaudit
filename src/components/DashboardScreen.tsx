@@ -914,7 +914,8 @@ export default function DashboardScreen({ onViewPending, userProfile, onProfileU
                             {userProfile?.hotel_name || 'Swiss-Belhotel International'} 
                             {userProfile?.hotel_code ? ` (${userProfile.hotel_code})` : ''}
                         </span>
-                        {onSwitchProperty && String(userProfile?.hotel_id || '').split(',').length > 1 && (
+                        {/* Uses the full property list: hotel_id changes to one hotel once a property is picked */}
+                        {onSwitchProperty && String(userProfile?.assigned_hotel_id || userProfile?.hotel_id || '').split(',').filter(Boolean).length > 1 && (
                             <button 
                                 onClick={onSwitchProperty}
                                 className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[8px] sm:text-[9px] font-extrabold uppercase rounded-md border border-indigo-150 transition-colors shadow-sm cursor-pointer flex items-center gap-1"
