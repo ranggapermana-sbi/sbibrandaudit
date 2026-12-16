@@ -6,7 +6,7 @@ import { fetchMasterHotels } from '../lib/hotelsService';
 import { apiCache } from '../lib/cache';
 
 // Shown to a hotel only after an admin has granted download access. The certificate is the frozen data from the grant.
-export const CertificateDownloadPanel: React.FC<{ userProfile?: any }> = ({ userProfile }) => {
+export const CertificateDownloadPanel: React.FC<{ userProfile?: any; onGrantedChange?: (granted: boolean) => void }> = ({ userProfile, onGrantedChange }) => {
     const [rows, setRows] = useState<CertificateAccessRow[]>([]);
     const [downloadingHotelId, setDownloadingHotelId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -40,10 +40,17 @@ export const CertificateDownloadPanel: React.FC<{ userProfile?: any }> = ({ user
                 console.warn('Could not resolve hotel for certificate access:', err);
             }
             const found = wanted.length ? await fetchOwnCertificates([...ids], [...codes]) : [];
-            if (!cancelled) setRows(found.filter(r => r.certificate_data));
+            const granted = found.filter(r => r.certificate_data);
+            if (!cancelled) {
+                setRows(granted);
+                onGrantedChange?.(granted.length > 0);
+            }
         })().catch(err => {
             console.warn('Could not load certificate access:', err);
-            if (!cancelled) setRows([]);
+            if (!cancelled) {
+                setRows([]);
+                onGrantedChange?.(false);
+            }
         });
         return () => { cancelled = true; };
     }, [candidateKey]);
@@ -91,11 +98,12 @@ export const CertificateDownloadPanel: React.FC<{ userProfile?: any }> = ({ user
                             </div>
                             <button
                                 onClick={() => download(row)}
-                                disabled={isDownloading}
+                                disabled={isDownloading || data.status === 'not_audited'}
+                                title={data.status === 'not_audited' ? 'Available once the hotel has audited items' : undefined}
                                 className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-widest active:scale-95 transition-all disabled:opacity-50 shrink-0"
                             >
                                 {isDownloading ? <Loader2 className="animate-spin" size={14} /> : <Download size={14} />}
-                                Download certificate
+                                {data.status === 'failed' ? 'Download Scoresheet' : 'Download Certificate'}
                             </button>
                         </div>
                     </div>

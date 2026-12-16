@@ -21,6 +21,8 @@ interface DashboardProps {
 
 export default function DashboardScreen({ onViewPending, userProfile, onProfileUpdate, onLogout, onSwitchProperty }: DashboardProps) {
   const [auditItems, setAuditItems] = useState<any[]>([]);
+  // null until the certificate check finishes; true when this hotel has a granted certificate
+  const [hasGrantedCertificate, setHasGrantedCertificate] = useState<boolean | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<Date | null>(() => {
@@ -951,8 +953,10 @@ export default function DashboardScreen({ onViewPending, userProfile, onProfileU
 
 
 
-        <CertificateDownloadPanel userProfile={userProfile} />
+        <CertificateDownloadPanel userProfile={userProfile} onGrantedChange={setHasGrantedCertificate} />
 
+        {/* Checklist Progress card: hidden for hotels that have a granted certificate */}
+        {hasGrantedCertificate === false && (
         <section className="mb-6 sm:mb-10">
             <div 
               onClick={isAuditLocked ? undefined : onViewPending} 
@@ -1052,6 +1056,7 @@ export default function DashboardScreen({ onViewPending, userProfile, onProfileU
                 </div>
             </div>
         </section>
+        )}
 
         <section>
             {/* Sync Success / Info Toast */}
