@@ -72,26 +72,31 @@ export const CertificateDownloadPanel: React.FC<{ userProfile?: any }> = ({ user
                 const isDownloading = downloadingHotelId === row.hotel_id;
                 return (
                     <div key={row.hotel_id} className="bg-white p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-indigo-200/70 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                            <div className="p-2 bg-indigo-50 text-indigo-700 rounded-xl">
-                                <FileText size={20} />
+                        <div className="flex items-center gap-4 min-w-0">
+                            <div className="p-2.5 bg-indigo-50 text-indigo-700 rounded-xl shrink-0">
+                                <FileText size={22} />
                             </div>
-                            <div>
-                                <span className="text-[10px] font-black tracking-widest text-indigo-600 uppercase">Certificate</span>
-                                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-tight mt-0.5">SBI Brand Audit 2026 Certificate</h3>
+                            <div className="min-w-0">
+                                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-tight">2026 Branding Audit Result</h3>
                                 <p className="text-xs text-slate-500 mt-1">
-                                    {rows.length > 1 ? `${row.hotel_name} | ` : ''}Final score {score} | Result: <span className={`font-extrabold ${data.status === 'passed' ? 'text-emerald-600' : 'text-rose-600'}`}>{data.status === 'passed' ? 'Passed' : 'Not passed'}</span>{grantedOn ? ` | Available since ${grantedOn}` : ''}
+                                    {rows.length > 1 ? `${row.hotel_name} | ` : ''}Result: <span className={`font-extrabold ${data.status === 'passed' ? 'text-emerald-600' : 'text-rose-600'}`}>{data.status === 'passed' ? 'Passed' : 'Not passed'}</span>{grantedOn ? ` | Available since ${grantedOn}` : ''}
                                 </p>
                             </div>
                         </div>
-                        <button
-                            onClick={() => download(row)}
-                            disabled={isDownloading}
-                            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-widest active:scale-95 transition-all disabled:opacity-50"
-                        >
-                            {isDownloading ? <Loader2 className="animate-spin" size={14} /> : <Download size={14} />}
-                            Download certificate
-                        </button>
+                        <div className="flex items-center justify-between sm:justify-end gap-6">
+                            <div className="text-left sm:text-right">
+                                <p className="text-[10px] font-black tracking-widest text-slate-400 uppercase">Final score</p>
+                                <p className="text-2xl sm:text-3xl font-black text-slate-900 tabular-nums leading-none mt-1">{score}</p>
+                            </div>
+                            <button
+                                onClick={() => download(row)}
+                                disabled={isDownloading}
+                                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-widest active:scale-95 transition-all disabled:opacity-50 shrink-0"
+                            >
+                                {isDownloading ? <Loader2 className="animate-spin" size={14} /> : <Download size={14} />}
+                                Download certificate
+                            </button>
+                        </div>
                     </div>
                 );
             })}
